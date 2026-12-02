@@ -1666,15 +1666,14 @@ void TestCrashDumps()
     Expect(! CrashDumps::WriteMiniDump(L"", nullptr, path, CrashDumps::kPathCapacity) && path[0] == 0, "crash.dump-needs-a-directory");
     constexpr HRESULT tooLong = HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
     const std::wstring oversized(CrashDumps::kPathCapacity + 16, L'x');
-    Expect(CrashDumps::ValidateCrashDirectory(oversized.c_str()) == tooLong &&
-               FAILED(CrashDumps::ValidateCrashDirectory(L"relative\\crashes")) &&
+    Expect(CrashDumps::ValidateCrashDirectory(oversized.c_str()) == tooLong && FAILED(CrashDumps::ValidateCrashDirectory(L"relative\\crashes")) &&
                FAILED(CrashDumps::ValidateCrashDirectory(L"\\\\server\\share\\crashes")) &&
                FAILED(CrashDumps::ValidateCrashDirectory((root.wstring() + L"\\..\\redirected").c_str())),
            "crash.refuses-overlong-and-unsupported-config-before-arming");
 
     // The writer uses an internal four-unit verbatim prefix and reserves 64 units for the report leaf.
     constexpr auto maxDirectory = CrashDumps::kPathCapacity - 4 - 64;
-    std::wstring boundary = root.wstring() + L"\\long";
+    std::wstring boundary       = root.wstring() + L"\\long";
     while (boundary.size() + 120 < maxDirectory)
         boundary += L"\\" + std::wstring(119, L'x');
     boundary += L"\\" + std::wstring(maxDirectory - boundary.size() - 1, L'y');
@@ -1684,7 +1683,6 @@ void TestCrashDumps()
                std::wstring_view{path}.starts_with(L"\\\\?\\") && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES &&
                CrashDumps::RecordPending(boundary.c_str(), path) && CrashDumps::TakePending(boundary) == std::wstring{path},
            "crash.longest-supported-directory-publishes-and-claims-marker");
-
 }
 
 // ── Localization (C14) ────────────────────────────────────────
@@ -1734,10 +1732,10 @@ void TestLocalization()
         Expect(false, "locale.load-redprism-exe");
         return;
     }
-    const auto longTag = std::wstring(L"de-x-") + std::wstring(54, L'a');
+    const auto longTag    = std::wstring(L"de-x-") + std::wstring(54, L'a');
     const auto localeRoot = std::filesystem::path(CrashDumps::HarnessDirectory()) / L"locale";
-    const auto canonical = localeRoot / L"Lang" / (L"RedPrism-" + longTag + L".dll");
-    const auto legacy = localeRoot / L"Languages" / longTag / L"RedPrism.resources.dll";
+    const auto canonical  = localeRoot / L"Lang" / (L"RedPrism-" + longTag + L".dll");
+    const auto legacy     = localeRoot / L"Languages" / longTag / L"RedPrism.resources.dll";
     std::error_code fileError;
     bool fixtures = localeRoot.is_absolute() && std::filesystem::create_directories(canonical.parent_path(), fileError) &&
                     std::filesystem::create_directories(legacy.parent_path(), fileError) && std::filesystem::copy_file(path, canonical, fileError);
@@ -1763,8 +1761,7 @@ void TestLocalization()
             std::filesystem::rename(legacy, misplaced, fileError);
             (void)DeleteFileW(canonical.c_str()); // Exact symbolic-link fixture, never its target.
             const bool replaced = ! fileError && CreateSymbolicLinkW(canonical.c_str(), misplaced.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
-            Expect(replaced && Localization::LoadSatelliteModule(localeRoot.native(), longTag, {}) == nullptr,
-                   "locale.refuses-reparse-satellite");
+            Expect(replaced && Localization::LoadSatelliteModule(localeRoot.native(), longTag, {}) == nullptr, "locale.refuses-reparse-satellite");
         }
         else
             std::puts("SKIP locale.reparse-satellite (file symbolic links unavailable)");

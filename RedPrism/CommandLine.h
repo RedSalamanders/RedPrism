@@ -565,8 +565,8 @@ struct RedPrismCommandLineScan final
         text += L"\n";
         for (const RedPrismCommandLineSwitch& entry : kRedPrismCommandLineSwitches)
         {
-            const bool testSwitch = entry.id == RedPrismSwitch::SelfTest || entry.id == RedPrismSwitch::CrashProbe ||
-                                    entry.id == RedPrismSwitch::CrashProbeWorker;
+            const bool testSwitch =
+                entry.id == RedPrismSwitch::SelfTest || entry.id == RedPrismSwitch::CrashProbe || entry.id == RedPrismSwitch::CrashProbeWorker;
             if (std::wstring_view{entry.group} != group || (testSwitch && ! includeTestSwitches))
             {
                 continue;

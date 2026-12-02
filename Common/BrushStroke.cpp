@@ -1394,8 +1394,8 @@ bool BrushStroke::AllocateTile(std::uint64_t key, bool sourceOnly)
     }
     _allocated = next;
     Tile tile;
-    tile.key  = key;
-    tile.rect = rect;
+    tile.key                = key;
+    tile.rect               = rect;
     const std::size_t count = static_cast<std::size_t>(rect.width) * static_cast<std::size_t>(rect.height);
     if (! _workerRasterEdit || _detachedFinish || _detachedSample)
         tile.coverage.assign(count, 0);
@@ -4393,7 +4393,7 @@ void DocumentSession::BeginSelectionTransform()
         return;
     }
     std::shared_ptr<CanvasDocument> before;
-    before = std::make_shared<CanvasDocument>(_document.value());
+    before                                 = std::make_shared<CanvasDocument>(_document.value());
     const std::optional<Guid> beforeActive = _activeLayerID;
     // Outer entry: closed by CommitTransform (merge) or CancelTransform (restore).
     BeginEdit(L"Transform Selection");

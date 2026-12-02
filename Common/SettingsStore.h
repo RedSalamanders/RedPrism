@@ -64,11 +64,11 @@ struct AppSettings
 
 enum class SettingsLoadStatus : std::uint8_t
 {
-    Loaded,       // the file's settings
-    Missing,      // no file: the defaults, and the template was written
-    Invalid,      // malformed JSON: attempt a backup and template replacement
-    Unreadable,   // an I/O failure: the defaults, nothing written
-    Incompatible, // readable JSON outside the settings contract: use defaults and preserve the file
+    Loaded,            // the file's settings
+    Missing,           // no file: the defaults, and the template was written
+    Invalid,           // malformed JSON: attempt a backup and template replacement
+    Unreadable,        // an I/O failure: the defaults, nothing written
+    Incompatible,      // readable JSON outside the settings contract: use defaults and preserve the file
     MigrationDeferred, // valid legacy settings loaded, with no accepted canonical write target
 };
 

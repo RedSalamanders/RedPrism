@@ -508,7 +508,7 @@ void Application::RenderFrame() noexcept
     const auto previousPresents = _renderer.PresentCount();
     BindCompositionDevice();
     bool cancellationSourceSelected = false;
-    const auto render = [this, &cancellationSourceSelected]() noexcept
+    const auto render               = [this, &cancellationSourceSelected]() noexcept
     {
         auto* const selection = _selectionOutlineInitialized ? this : nullptr;
         if (_committedDisplayInitialized)
@@ -518,21 +518,26 @@ void Application::RenderFrame() noexcept
                 Application* owner;
                 bool* cancellationSourceSelected;
             } frameSource{this, &cancellationSourceSelected};
-            return _renderer.Render(_chrome.get(), nullptr, &_viewport, nullptr,
+            return _renderer.Render(_chrome.get(),
+                                    nullptr,
+                                    &_viewport,
+                                    nullptr,
                                     [](void* context) noexcept
             {
                 auto& source = *static_cast<FrameSource*>(context);
-                auto& owner = *source.owner;
-                auto* graph = owner._acknowledgedStrokePreview;
+                auto& owner  = *source.owner;
+                auto* graph  = owner._acknowledgedStrokePreview;
                 if (! graph && owner._pendingDisplayInitialized)
                     graph = owner._pendingDisplay.GraphForFrameOwner();
                 if (! graph)
                     graph = owner._committedDisplay.GraphForFrameOwner();
                 *source.cancellationSourceSelected = owner._uiBenchmark && owner.UiCancellationSourceSelected(graph, nullptr);
                 return graph;
-            }, &frameSource, selection);
+            },
+                                    &frameSource,
+                                    selection);
         }
-        const auto* direct = DirectDisplayDocumentForFrame();
+        const auto* direct         = DirectDisplayDocumentForFrame();
         cancellationSourceSelected = _uiBenchmark && UiCancellationSourceSelected(nullptr, direct);
         return _renderer.Render(_chrome.get(), &_composition, &_viewport, direct, nullptr, nullptr, selection);
     };
@@ -540,7 +545,7 @@ void Application::RenderFrame() noexcept
     for (unsigned attempt = 0; attempt < 2 && result == S_FALSE; ++attempt)
     {
         const auto generation = _renderer.DeviceGeneration();
-        result = render();
+        result                = render();
         if (result != S_FALSE || _renderer.DeviceGeneration() == generation)
             continue; // An API 4 chrome supersession does not reset or consume the recovery budget.
 
@@ -3108,13 +3113,8 @@ HRESULT Application::CreateMainWindow(bool visible) noexcept
     }
 
     SetLastError(ERROR_SUCCESS);
-    _windowCloakNotification.reset(SetWinEventHook(EVENT_OBJECT_CLOAKED,
-                                                    EVENT_OBJECT_UNCLOAKED,
-                                                    nullptr,
-                                                    OnWindowCloakEvent,
-                                                    GetCurrentProcessId(),
-                                                    GetCurrentThreadId(),
-                                                    WINEVENT_OUTOFCONTEXT));
+    _windowCloakNotification.reset(SetWinEventHook(
+        EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, OnWindowCloakEvent, GetCurrentProcessId(), GetCurrentThreadId(), WINEVENT_OUTOFCONTEXT));
     if (! _windowCloakNotification || ! SetPropW(window, kWindowCloakHookProperty, _windowCloakNotification.get()))
     {
         const DWORD error = GetLastError();
@@ -8936,11 +8936,11 @@ int Application::RunRenderingSelfTest() noexcept
     {
         MSG request{};
         const auto generation = _renderer.DeviceGeneration();
-        const auto attempts = _renderer.PresentAttemptCount();
+        const auto attempts   = _renderer.PresentAttemptCount();
         _renderer.FailNextStageForTest(Renderer::Stage::ChromePrepare, DXGI_ERROR_DEVICE_REMOVED, 2);
         frame();
-        if (_failedFrames != 2 || _renderer.DeviceGeneration() != generation + 2 || _renderer.PresentAttemptCount() != attempts ||
-            FAILED(_frameLoopFailure) || ! _frameInvalidated)
+        if (_failedFrames != 2 || _renderer.DeviceGeneration() != generation + 2 || _renderer.PresentAttemptCount() != attempts || FAILED(_frameLoopFailure) ||
+            ! _frameInvalidated)
             return 5;
         _renderer.FailNextStageForTest(Renderer::Stage::ChromePrepare, E_ABORT, 2);
         frame();
@@ -8954,7 +8954,7 @@ int Application::RunRenderingSelfTest() noexcept
             return 5;
         std::puts("PASS rendering.persistent-device-rebuild-bounded-across-frame-attempts");
         _frameLoopFailure = S_OK;
-        _failedFrames = 0;
+        _failedFrames     = 0;
         frame();
     }
 

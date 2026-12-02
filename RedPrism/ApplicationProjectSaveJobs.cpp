@@ -551,9 +551,9 @@ int Application::RunProjectSaveSelfTest() noexcept
         const auto id = InsertPaintedLayer(_session, L"Save snapshot", 2, 1, {}, 0, 0xFF404040);
         const std::wstring output =
             mode == Mode::PathBudget ? L"C:\\" + std::wstring(32635, L'a') : (root / (std::to_wstring(static_cast<unsigned int>(mode)) + L".prism")).wstring();
-        const bool close           = mode == Mode::CancelClosePublished;
-        const bool guardedConflict = mode == Mode::GuardedFolderConflict;
-        const bool distinct = mode == Mode::DistinctExistingFolder;
+        const bool close            = mode == Mode::CancelClosePublished;
+        const bool guardedConflict  = mode == Mode::GuardedFolderConflict;
+        const bool distinct         = mode == Mode::DistinctExistingFolder;
         const bool existingConflict = guardedConflict || distinct;
         std::optional<ProjectFolderVersion> externalVersion;
         _documentPath      = close || guardedConflict ? output : L"before-save.prism";
@@ -656,8 +656,8 @@ int Application::RunProjectSaveSelfTest() noexcept
         {
             const auto current = LoadProject(output.c_str());
             correct = correct && current.status == ProjectIoStatus::Ok && current.folderVersion == externalVersion && ! current.archive &&
-                      (distinct ? _documentPath == L"before-save.prism" : _documentPath == output) &&
-                      _session.history.CurrentRevision() == revision && _session.history.IsModified();
+                      (distinct ? _documentPath == L"before-save.prism" : _documentPath == output) && _session.history.CurrentRevision() == revision &&
+                      _session.history.IsModified();
         }
         else
             correct = correct && GetFileAttributesW(output.c_str()) == INVALID_FILE_ATTRIBUTES && _documentPath == L"before-save.prism" &&

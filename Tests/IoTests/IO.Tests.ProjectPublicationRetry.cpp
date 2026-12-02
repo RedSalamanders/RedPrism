@@ -202,7 +202,7 @@ void RunCase(const std::filesystem::path& root, bool replacement, Mode mode)
     EditDocumentFixture(original, [&](DocumentFixture& fixture) { fixture.layers.push_back(layer); });
     Tree before;
     Tree earlierBackup;
-    const auto backup = destination.wstring() + L".rpb\\project";
+    const auto backup       = destination.wstring() + L".rpb\\project";
     const auto legacyBackup = destination.wstring() + L".old";
     if (replacement)
     {

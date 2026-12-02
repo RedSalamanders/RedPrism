@@ -230,14 +230,8 @@ std::wstring BackupPathFor(const std::wstring& path)
 {
     SYSTEMTIME time{};
     GetLocalTime(&time);
-    const auto suffix = std::format(L".invalid-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}",
-                              time.wYear,
-                              time.wMonth,
-                              time.wDay,
-                              time.wHour,
-                              time.wMinute,
-                              time.wSecond,
-                              time.wMilliseconds);
+    const auto suffix = std::format(
+        L".invalid-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond, time.wMilliseconds);
     std::wstring backup;
     return SUCCEEDED(Win32FilePath::SiblingWithSuffix(path, suffix, backup)) ? backup : std::wstring{};
 }
@@ -518,7 +512,7 @@ namespace
 [[nodiscard]] HRESULT WriteAcceptedBytes(const FileOutputTarget& target,
                                          std::string_view bytes,
                                          std::optional<FileOutputTarget>* published = nullptr,
-                                         FileOutputPublishPolicy policy = {})
+                                         FileOutputPublishPolicy policy             = {})
 {
     if (bytes.size() > kMaxFileBytes || target.path.empty() || ! EnsureDirectoryFor(target.path))
         return E_FAIL;
@@ -616,7 +610,7 @@ namespace
             result.settings = std::move(*current);
         else
         {
-            result.status = SettingsLoadStatus::MigrationDeferred;
+            result.status               = SettingsLoadStatus::MigrationDeferred;
             result.deferredLegacyTarget = std::move(legacy);
         }
     }
@@ -701,10 +695,7 @@ HRESULT SaveAccepted(const FileOutputTarget& target, const AppSettings& settings
     return text.empty() ? E_FAIL : WriteAcceptedBytes(target, text, published);
 }
 
-HRESULT SaveDeferredMigration(const std::wstring& path,
-                              const FileOutputTarget& legacy,
-                              const AppSettings& settings,
-                              std::optional<FileOutputTarget>* published)
+HRESULT SaveDeferredMigration(const std::wstring& path, const FileOutputTarget& legacy, const AppSettings& settings, std::optional<FileOutputTarget>* published)
 {
     FileOutputTarget destination;
     const HRESULT observation = ObserveFileOutputTarget(path.c_str(), destination);

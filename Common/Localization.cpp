@@ -131,9 +131,7 @@ std::vector<std::wstring> SatelliteCandidates(std::wstring_view executableDirect
     return candidates;
 }
 
-HMODULE LoadSatelliteModule(std::wstring_view executableDirectory,
-                            std::wstring_view preferredTag,
-                            const std::vector<std::wstring>& systemLanguages) noexcept
+HMODULE LoadSatelliteModule(std::wstring_view executableDirectory, std::wstring_view preferredTag, const std::vector<std::wstring>& systemLanguages) noexcept
 {
     const std::filesystem::path installation(executableDirectory);
     if (! installation.is_absolute())
@@ -143,16 +141,12 @@ HMODULE LoadSatelliteModule(std::wstring_view executableDirectory,
         std::wstring path;
         if (FAILED(Win32FilePath::Prepare(requested.c_str(), directory ? Win32FilePath::Use::Directory : Win32FilePath::Use::File, path)))
             return {};
-        wil::unique_hfile guard{CreateFileW(path.c_str(),
-                                           FILE_READ_ATTRIBUTES,
-                                           FILE_SHARE_READ,
-                                           nullptr,
-                                           OPEN_EXISTING,
-                                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
-                                           nullptr)};
+        wil::unique_hfile guard{CreateFileW(
+            path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr)};
         FILE_ATTRIBUTE_TAG_INFO attributes{};
         if (! guard || ! GetFileInformationByHandleEx(guard.get(), FileAttributeTagInfo, &attributes, sizeof(attributes)) ||
-            (attributes.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != (directory ? static_cast<DWORD>(FILE_ATTRIBUTE_DIRECTORY) : DWORD{0}))
+            (attributes.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) !=
+                (directory ? static_cast<DWORD>(FILE_ATTRIBUTE_DIRECTORY) : DWORD{0}))
             return {};
         return guard;
     };
@@ -162,13 +156,13 @@ HMODULE LoadSatelliteModule(std::wstring_view executableDirectory,
     for (const auto& candidate : SatelliteCandidates(executableDirectory, preferredTag, systemLanguages))
     {
         const std::filesystem::path path(candidate);
-        const auto parent = path.parent_path();
-        const bool legacy = path.filename() == L"RedPrism.resources.dll";
+        const auto parent      = path.parent_path();
+        const bool legacy      = path.filename() == L"RedPrism.resources.dll";
         const auto legacyGuard = legacy ? openOrdinary(parent.parent_path().native(), true) : wil::unique_hfile{};
         if (legacy && ! legacyGuard)
             continue;
         const auto parentGuard = openOrdinary(parent.native(), true);
-        const auto fileGuard = parentGuard ? openOrdinary(path.native(), false) : wil::unique_hfile{};
+        const auto fileGuard   = parentGuard ? openOrdinary(path.native(), false) : wil::unique_hfile{};
         std::wstring prepared;
         if (! fileGuard || FAILED(Win32FilePath::Prepare(candidate.c_str(), Win32FilePath::Use::File, prepared)))
             continue;

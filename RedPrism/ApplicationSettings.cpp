@@ -81,10 +81,10 @@ void Application::UseSettings(std::wstring path,
                               std::optional<FileOutputTarget> deferredLegacy) noexcept
 {
     StopSettingsWatch();
-    _settingsPath        = std::move(path);
-    _settingsFileTarget         = std::move(acceptedTarget);
+    _settingsPath           = std::move(path);
+    _settingsFileTarget     = std::move(acceptedTarget);
     _settingsDeferredLegacy = std::move(deferredLegacy);
-    _settingsSeenVersion = _settingsFileTarget ? _settingsFileTarget->acceptedVersion : std::nullopt;
+    _settingsSeenVersion    = _settingsFileTarget ? _settingsFileTarget->acceptedVersion : std::nullopt;
     ApplySettings(settings);
     if (_window && ! _settingsPath.empty() && ! StartSettingsWatch())
     {
@@ -220,7 +220,7 @@ void Application::ReloadSettingsIfChanged() noexcept
         OutputDebugStringW(L"The settings file is not a settings document; keeping the previous settings.\n");
         return;
     }
-    _settingsFileTarget        = std::move(acceptedTarget);
+    _settingsFileTarget = std::move(acceptedTarget);
     _settingsDeferredLegacy.reset();
     if (_settingsFileTarget && _settingsFileTarget->acceptedVersion)
         _settingsSeenVersion = _settingsFileTarget->acceptedVersion;
@@ -259,12 +259,11 @@ void Application::SaveSettings() noexcept
         return;
     }
     std::optional<FileOutputTarget> published;
-    const HRESULT saved = _settingsDeferredLegacy
-                              ? SettingsStore::SaveDeferredMigration(_settingsPath, _settingsDeferredLegacy.value(), _settings, &published)
-                              : SettingsStore::SaveAccepted(_settingsFileTarget.value(), _settings, &published);
+    const HRESULT saved = _settingsDeferredLegacy ? SettingsStore::SaveDeferredMigration(_settingsPath, _settingsDeferredLegacy.value(), _settings, &published)
+                                                  : SettingsStore::SaveAccepted(_settingsFileTarget.value(), _settings, &published);
     if (SUCCEEDED(saved))
     {
-        _settingsFileTarget        = std::move(published);
+        _settingsFileTarget = std::move(published);
         _settingsDeferredLegacy.reset();
         _settingsSeenVersion = _settingsFileTarget ? _settingsFileTarget->acceptedVersion : std::nullopt;
     }

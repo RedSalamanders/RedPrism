@@ -906,9 +906,9 @@ void RunR6ImageRoute(const R6Route& route, std::size_t leafLength, std::wstring_
 void TestLongLeafSaveRoutes()
 {
     const std::wstring selected = BoundaryTempRoot();
-    const std::wstring parent = selected.empty() ? std::wstring{} : selected + L"L6-" + Guid::Generate().ToString();
-    const bool parentSpelling = ! parent.empty() && parent.size() <= 80;
-    const bool madeParent     = parentSpelling && MakeDirectory(parent);
+    const std::wstring parent   = selected.empty() ? std::wstring{} : selected + L"L6-" + Guid::Generate().ToString();
+    const bool parentSpelling   = ! parent.empty() && parent.size() <= 80;
+    const bool madeParent       = parentSpelling && MakeDirectory(parent);
     std::array<wchar_t, 64> fileSystem{};
     DWORD maximumComponent = 0;
     const auto volumeRoot  = std::make_unique<std::array<wchar_t, 32768>>();

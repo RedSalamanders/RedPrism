@@ -593,7 +593,7 @@ void GuardedImageOutputPublication()
         const std::wstring* path;
         const std::wstring* sibling;
         CancelSource* cancellation;
-        bool exercised = false;
+        bool exercised      = false;
         bool visitedClassic = false;
     };
     const auto publish = [](void* context, ImageOutputPublishStage stage) noexcept
@@ -602,7 +602,7 @@ void GuardedImageOutputPublication()
         const auto& path         = *state.path;
         const auto& sibling      = *state.sibling;
         const auto expectedStage = state.scenario->classic ? ImageOutputPublishStage::BeforeClassicCheck : ImageOutputPublishStage::BeforeFinalCheck;
-        state.visitedClassic = state.visitedClassic || stage == ImageOutputPublishStage::BeforeClassicCheck;
+        state.visitedClassic     = state.visitedClassic || stage == ImageOutputPublishStage::BeforeClassicCheck;
         if (stage != expectedStage)
             return;
         switch (state.scenario->race)
@@ -647,14 +647,15 @@ void GuardedImageOutputPublication()
         const auto sentinelName = name + L".~00000000-0000-4000-8000-000000000001";
         const auto sentinel     = scratch.Child(sentinelName);
         ImageOutputTarget target;
-        const bool readOnly = scenario.race == Race::ReadOnly;
+        const bool readOnly          = scenario.race == Race::ReadOnly;
         const auto restoreAttributes = wil::scope_exit([&]() noexcept
         {
             if (readOnly)
                 (void)SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
         });
-        const bool ready = (scenario.creates || WriteBytes(path, prior)) && WriteBytes(sentinel, prior) &&
-                           (! readOnly || SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY)) && SUCCEEDED(ObserveImageOutputTarget(path.c_str(), target)) && target.acceptedVersion.has_value() == ! scenario.creates;
+        const bool ready             = (scenario.creates || WriteBytes(path, prior)) && WriteBytes(sentinel, prior) &&
+                                       (! readOnly || SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY)) &&
+                                       SUCCEEDED(ObserveImageOutputTarget(path.c_str(), target)) && target.acceptedVersion.has_value() == ! scenario.creates;
         Expect(ready, "guard.accepted-version-fixture");
         if (! ready)
             continue;

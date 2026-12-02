@@ -127,8 +127,8 @@ public:
                    const CanvasViewport* viewport,
                    const CanvasDocument* document,
                    RecordedDisplayGraph* (*borrowDisplay)(void*) noexcept = nullptr,
-                   void* displaySource = nullptr,
-                   SelectionOutlineFrameSource* selectionOutline = nullptr) noexcept;
+                   void* displaySource                                    = nullptr,
+                   SelectionOutlineFrameSource* selectionOutline          = nullptr) noexcept;
     // The canvas stage's failure, or S_FALSE while the current acknowledged graph is pending.
     [[nodiscard]] HRESULT CanvasFailure() const noexcept
     {
@@ -201,8 +201,8 @@ public:
     // the stage look like a removed device).
     void FailNextStageForTest(Stage stage, HRESULT result, unsigned count = 1) noexcept
     {
-        _injectedStage  = stage;
-        _injectedResult = result;
+        _injectedStage          = stage;
+        _injectedResult         = result;
         _remainingStageFailures = count;
     }
 
@@ -257,7 +257,7 @@ private:
     Stage _injectedStage               = Stage::Present;
     HRESULT _injectedResult            = S_OK;
     unsigned _remainingStageFailures   = 0;
-    HRESULT _lastDeviceLoss             = S_OK;
+    HRESULT _lastDeviceLoss            = S_OK;
     Stage _failedStage                 = Stage::Present;
     float _layoutDpi                   = 0;
     std::array<float, 4> _clearColor{0.118f, 0.118f, 0.133f, 1.0f};

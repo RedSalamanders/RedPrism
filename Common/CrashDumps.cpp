@@ -65,14 +65,13 @@ constexpr std::size_t kCrashLeafReserve = 64; // separator, longest generated le
     const std::wstring_view supplied{input, length};
     const bool extended = supplied.starts_with(kExtendedPrefix);
     const auto path     = extended ? supplied.substr(kExtendedPrefix.size()) : supplied;
-    if (! Win32FilePath::IsDosAbsolute(path) || path.size() <= 3 || path.back() == L'\\' ||
-        Win32FilePath::HasOrdinaryParsingComponents(path) || path.substr(3).find_first_of(L":*?\"<>|") != std::wstring_view::npos ||
-        path.find(L"\\\\", 2) != std::wstring_view::npos)
+    if (! Win32FilePath::IsDosAbsolute(path) || path.size() <= 3 || path.back() == L'\\' || Win32FilePath::HasOrdinaryParsingComponents(path) ||
+        path.substr(3).find_first_of(L":*?\"<>|") != std::wstring_view::npos || path.find(L"\\\\", 2) != std::wstring_view::npos)
         return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
     for (std::size_t start = 3; start < path.size();)
     {
         const auto separator = Win32FilePath::FindSeparator(path, L'\\', start);
-        const auto end = separator == std::wstring_view::npos ? path.size() : separator;
+        const auto end       = separator == std::wstring_view::npos ? path.size() : separator;
         const auto component = path.substr(start, end - start);
         if (component.size() > 255)
             return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
@@ -85,7 +84,7 @@ constexpr std::size_t kCrashLeafReserve = 64; // separator, longest generated le
     if (GetDriveTypeW(drive) != DRIVE_FIXED)
         return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
 
-    const bool usePrefix = extended || path.size() + kCrashLeafReserve >= MAX_PATH;
+    const bool usePrefix           = extended || path.size() + kCrashLeafReserve >= MAX_PATH;
     const std::size_t prefixLength = usePrefix ? kExtendedPrefix.size() : 0;
     if (path.size() + prefixLength + kCrashLeafReserve > kPathCapacity)
         return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
@@ -314,10 +313,14 @@ bool WriteMiniDump(const wchar_t* directory, _EXCEPTION_POINTERS* exception, wch
     information.ThreadId          = GetCurrentThreadId();
     information.ExceptionPointers = exception;
     information.ClientPointers    = FALSE;
-    const bool written =
-        MiniDumpWriteDump(
-            GetCurrentProcess(), GetCurrentProcessId(), file.get(), static_cast<MINIDUMP_TYPE>(kDumpType), exception ? &information : nullptr, nullptr, nullptr) &&
-        FlushFileBuffers(file.get());
+    const bool written            = MiniDumpWriteDump(GetCurrentProcess(),
+                                                      GetCurrentProcessId(),
+                                                      file.get(),
+                                                      static_cast<MINIDUMP_TYPE>(kDumpType),
+                                                      exception ? &information : nullptr,
+                                                      nullptr,
+                                                      nullptr) &&
+                                    FlushFileBuffers(file.get());
     file.reset();
     if (! written)
     {
@@ -346,15 +349,15 @@ bool RecordPending(const wchar_t* directory, const wchar_t* dumpPath) noexcept
     {
         return false;
     }
-    utf8[bytes - 1]   = '\n';
+    utf8[bytes - 1] = '\n';
     wil::unique_hfile file{CreateFileW(temporary, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
     if (! file)
     {
         return false;
     }
     DWORD writtenBytes = 0;
-    const bool ok =
-        WriteFile(file.get(), utf8, static_cast<DWORD>(bytes), &writtenBytes, nullptr) && writtenBytes == static_cast<DWORD>(bytes) && FlushFileBuffers(file.get());
+    const bool ok      = WriteFile(file.get(), utf8, static_cast<DWORD>(bytes), &writtenBytes, nullptr) && writtenBytes == static_cast<DWORD>(bytes) &&
+                         FlushFileBuffers(file.get());
     file.reset();
     if (! ok || ! MoveFileExW(temporary, marker, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
     {

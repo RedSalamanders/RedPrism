@@ -1972,7 +1972,7 @@ void TestProjectRotationFaultRecovery()
                RastersEqual(originalReloaded.document.layers.front().asset->image, pixels),
            "rotation-fault.fixture-reloads-exact-literal-pixels");
 
-    const std::filesystem::path backup = destination.wstring() + L".rpb\\project";
+    const std::filesystem::path backup       = destination.wstring() + L".rpb\\project";
     const std::filesystem::path legacyBackup = destination.wstring() + L".old";
     std::filesystem::create_directories(legacyBackup, filesystemError);
     WriteText(legacyBackup / L"older.txt", "unrelated old sibling");
@@ -1984,41 +1984,37 @@ void TestProjectRotationFaultRecovery()
     WriteText(occupied / L"foreign.txt", "foreign recovery-name occupant");
     const auto blocked = SaveProject(destination.c_str(), replacement, layer.id, false);
     Expect(blocked == ProjectIoStatus::Conflict && SnapshotProjectTree(destination) == originalTree &&
-               ReadText(occupied / L"foreign.txt") == "foreign recovery-name occupant" &&
-               SnapshotProjectTree(legacyBackup) == legacyTree && CountOwnedStagingDirectories(root, destination.filename().wstring()) == 0,
+               ReadText(occupied / L"foreign.txt") == "foreign recovery-name occupant" && SnapshotProjectTree(legacyBackup) == legacyTree &&
+               CountOwnedStagingDirectories(root, destination.filename().wstring()) == 0,
            "rotation-fault.occupied-recovery-preserves-all-trees");
     std::filesystem::remove(occupied / L"foreign.txt", filesystemError);
     std::filesystem::remove(occupied, filesystemError);
     Expect(! filesystemError && ! std::filesystem::exists(occupied), "rotation-fault.owned-occupant-fixture-removed");
 
     // A real cleanup failure on a rotated, owned member leaves the published project and the retained path.
-    const auto readonlyProject = root / L"readonly-project";
-    const auto readonly = readonlyProject / L"manifest.json";
+    const auto readonlyProject                   = root / L"readonly-project";
+    const auto readonly                          = readonlyProject / L"manifest.json";
     const std::filesystem::path retainedReadonly = readonlyProject.wstring() + L".rpb\\project\\manifest.json";
     Expect(SaveProject(readonlyProject.c_str(), original, layer.id, false) == ProjectIoStatus::Ok &&
                SetFileAttributesW(readonly.c_str(), FILE_ATTRIBUTE_READONLY) != FALSE,
            "rotation-fault.readonly-fixture-created");
     const auto readonlyText = ReadText(readonly);
     RotationEventLog readonlyEvents{};
-    const auto readonlyStatus =
-        SaveProject(readonlyProject.c_str(), replacement, layer.id, false, {}, ProjectIoObserver{&ObserveRotation, &readonlyEvents});
+    const auto readonlyStatus = SaveProject(readonlyProject.c_str(), replacement, layer.id, false, {}, ProjectIoObserver{&ObserveRotation, &readonlyEvents});
     const std::size_t backupCleanupIndex = static_cast<std::size_t>(ProjectIoStage::BackupCleanupFailed);
     const std::size_t publishedIndex     = static_cast<std::size_t>(ProjectIoStage::Published);
-    const auto readonlyPublished        = LoadProject(readonlyProject.c_str());
+    const auto readonlyPublished         = LoadProject(readonlyProject.c_str());
     Expect(! readonlyText.empty() && readonlyStatus == ProjectIoStatus::Ok && readonlyEvents.errors[backupCleanupIndex] == ERROR_ACCESS_DENIED &&
-               readonlyEvents.visits[publishedIndex] == 1 && readonlyPublished.status == ProjectIoStatus::Ok &&
-               readonlyPublished.document.resolution == 144 && ReadText(retainedReadonly) == readonlyText &&
-               CountOwnedStagingDirectories(root, readonlyProject.filename().wstring()) == 0,
+               readonlyEvents.visits[publishedIndex] == 1 && readonlyPublished.status == ProjectIoStatus::Ok && readonlyPublished.document.resolution == 144 &&
+               ReadText(retainedReadonly) == readonlyText && CountOwnedStagingDirectories(root, readonlyProject.filename().wstring()) == 0,
            "rotation-fault.real-cleanup-error-preserves-published-project-and-retained-member");
     Expect(SetFileAttributesW(retainedReadonly.c_str(), FILE_ATTRIBUTE_NORMAL) != FALSE, "rotation-fault.readonly-fixture-reset");
 
     const auto linkedProject = root / L"owned-linked-project";
-    Expect(SaveProject(linkedProject.c_str(), original, layer.id, false) == ProjectIoStatus::Ok &&
-               CreateCleanupJunction(linkedProject / L"link", sentinel),
+    Expect(SaveProject(linkedProject.c_str(), original, layer.id, false) == ProjectIoStatus::Ok && CreateCleanupJunction(linkedProject / L"link", sentinel),
            "rotation-fault.owned-cleanup-junction-created");
     const bool linkedPublished = SaveProject(linkedProject.c_str(), replacement, layer.id, false) == ProjectIoStatus::Ok;
-    Expect(linkedPublished && ! std::filesystem::exists(linkedProject.wstring() + L".rpb") &&
-               ReadText(sentinel / L"keep.txt") == "unowned sibling",
+    Expect(linkedPublished && ! std::filesystem::exists(linkedProject.wstring() + L".rpb") && ReadText(sentinel / L"keep.txt") == "unowned sibling",
            "rotation-fault.owned-cleanup-removes-link-without-following-target");
 
     // Fail the staging publication after dest->backup succeeded. The observer requests cancellation at that
@@ -2373,8 +2369,7 @@ void TestProjectRotationFaultRecovery()
     // Move the retained fixture aside before exercising an independent rotation attempt.
     const auto retained = root / L"retained-recovery";
     std::filesystem::rename(backup.parent_path(), retained, filesystemError);
-    Expect(! filesystemError && SnapshotProjectTree(retained / L"project") == originalTree &&
-               std::filesystem::is_regular_file(retained / L"record"),
+    Expect(! filesystemError && SnapshotProjectTree(retained / L"project") == originalTree && std::filesystem::is_regular_file(retained / L"record"),
            "rotation-fault.retained-recovery-can-be-moved-for-inspection");
     if (filesystemError)
         return;
@@ -2888,7 +2883,7 @@ void TestGuardedSettingsStore()
            "settings.migration.preserves-invalid-legacy-bytes");
 
     const auto deferredLegacyPath = (root / L"deferred" / L"settings.json").wstring();
-    const auto deferredPath = (root / L"deferred" / L"REDPRISM.SETTINGS.JSON").wstring();
+    const auto deferredPath       = (root / L"deferred" / L"REDPRISM.SETTINGS.JSON").wstring();
     Expect(SettingsStore::WriteFileAtomic(deferredLegacyPath, original), "settings.migration.deferred-fixture");
     struct MigrationRace
     {
@@ -2907,8 +2902,8 @@ void TestGuardedSettingsStore()
         {
             wil::unique_hfile file{CreateFileW(race.canonical, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
             constexpr char bytes[] = R"({"schema":1,"theme":"light","winner":true})";
-            DWORD written = 0;
-            race.raced = file && WriteFile(file.get(), bytes, sizeof(bytes) - 1, &written, nullptr) && written == sizeof(bytes) - 1;
+            DWORD written          = 0;
+            race.raced             = file && WriteFile(file.get(), bytes, sizeof(bytes) - 1, &written, nullptr) && written == sizeof(bytes) - 1;
         }
     };
     MigrationRace blocked{deferredPath.c_str(), false};
@@ -2920,7 +2915,7 @@ void TestGuardedSettingsStore()
     if (deferred.deferredLegacyTarget)
     {
         MigrationRace winner{deferredPath.c_str(), true};
-        const auto concurrent = SettingsStore::LoadCold(deferredPath, {&winner, compete});
+        const auto concurrent  = SettingsStore::LoadCold(deferredPath, {&winner, compete});
         const auto winnerBytes = FileText(deferredPath);
         Expect(winner.raced && concurrent.status == SettingsLoadStatus::Loaded && concurrent.acceptedTarget &&
                    concurrent.settings.theme == ThemePreference::Light && winnerBytes.find("winner") != std::string::npos &&

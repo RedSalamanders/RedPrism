@@ -467,7 +467,7 @@ bool Renderer::DeviceLostAfter(HRESULT result) const noexcept
 
 HRESULT Renderer::RecoverFromStage(HRESULT cause) noexcept
 {
-    _lastDeviceLoss = IsDeviceLost(cause) ? cause : _device->GetDeviceRemovedReason();
+    _lastDeviceLoss              = IsDeviceLost(cause) ? cause : _device->GetDeviceRemovedReason();
     const HRESULT recoveryResult = RecoverDevice();
     return SUCCEEDED(recoveryResult) ? S_FALSE : recoveryResult;
 }
