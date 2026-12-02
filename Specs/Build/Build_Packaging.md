@@ -60,6 +60,10 @@ and prints that same file version. Smoke evidence is retained. The full in-produ
 the preceding test-enabled Release role; see [unified CI](Build_UnifiedCI.md). The smoke is skipped with a notice when the host cannot run the platform (ARM64 packaged on x64) or
 with `-SkipSmoke`.
 
+The hosted production adapter requests a fresh version 1 smoke result under `.build/logs/package-smoke/`.
+The package writer records the execution outcome against the admitted source, architecture, run attempt and
+pre-extraction ZIP SHA-256. Only the exact recorded ZIP from a passed execution enters the production receipt.
+
 ## What the user gets
 
 Extract the folder anywhere and run `RedPrism.exe`. "Portable" means no installer and no registry: settings and

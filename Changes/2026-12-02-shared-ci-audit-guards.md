@@ -1,0 +1,1 @@
+- Require an executed clean-extraction result for the exact ZIP in hosted production receipts. Adopt the compiler-free naming and reviewed vcpkg baseline checks.
