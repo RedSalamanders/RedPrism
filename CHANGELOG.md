@@ -4,6 +4,11 @@ Entries are generated from [Changes](Changes/README.md). Existing release notes 
 
 ## Unreleased
 
+- Archive the qualified RedPrism ecosystem audit with native x64 and ARM64 clipboard, WARP and production ZIP evidence and preserved regression diagnostics.
+- Verify that the existing folder stays present while an unaccepted Save As is held and refused. Use accepted ZIP and folder versions when exercising shutdown faults during an ordinary Save.
+- Give the WARP cancellation cases separate create-only save destinations so both run under the project save guard.
+- Guard exploded project Save As and rollback ownership, preserve settings through interrupted migration, and bound repeated rendering recovery.
+  Harden localization and crash paths, retain owned test-child diagnostics, and ship the settings authoring schema with both capture spellings.
 - Require an executed clean-extraction result for the exact ZIP in hosted production receipts. Adopt the compiler-free naming and reviewed vcpkg baseline checks.
 - Adopt the shared CI engine revision with the common exact-head candidate admission checks.
 - Keep the RedHome convergence links valid across plan archival.

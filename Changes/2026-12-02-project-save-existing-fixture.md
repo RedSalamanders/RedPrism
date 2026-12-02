@@ -1,1 +1,0 @@
-- Verify that the existing folder stays present while an unaccepted Save As is held and refused. Use accepted ZIP and folder versions when exercising shutdown faults during an ordinary Save.
