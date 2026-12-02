@@ -332,6 +332,14 @@ Import-Module (Join-Path $repoRoot 'Build/TestProcess.psm1') -Force
 $selfTestObservation = Wait-RedPrismTestProcess -Process $selfTest -StandardErrorPath $selfTestErr `
     -TerminalFailureLine 'Clipboard host work did not acknowledge within the bounded wait.' `
     -TimeoutMilliseconds ($SelfTestTimeoutSeconds * 1000)
+if ($selfTestObservation.Status -cne 'Exited') {
+    # Preserve the last phase markers in the runner log as well as the original files.
+    foreach ($stream in @($selfTestLog, $selfTestErr)) {
+        foreach ($line in (Get-Content -LiteralPath $stream -Tail 16 -ErrorAction SilentlyContinue)) {
+            Write-Host $line
+        }
+    }
+}
 if ($selfTestObservation.Status -ceq 'TerminalFailure') {
     throw "RedPrism.exe --self-test --warp reported terminal clipboard acknowledgement failure but did not exit within the 5-second exit grace (PID $($selfTest.Id)). Logs: $selfTestLog; $selfTestErr."
 }
