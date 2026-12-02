@@ -355,6 +355,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
         const Scenario& scenario;
         ContinuationReceipt receipt;
         std::wstring output;
+        std::wstring originalPath;
         Guid revision;
         JobTicket ticket{};
         HistoryWorkStamp stamp{};
@@ -452,7 +453,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
                                   state.receipt.Read().outcome == HostOutcome::Pending && owner._jobs.ReservedMemoryBytes() == state.reserved &&
                                   owner._activeHostRequest;
         state.noOwnerApply = owner._session.history.CurrentRevision() == state.revision && owner._session.history.IsModified() == ! scenario.savedReadback &&
-                             owner._documentPath == L"before-session-write.prism" && ! owner._endSessionWriteBlocked && ! owner._endSessionPending;
+                             owner._documentPath == state.originalPath && ! owner._endSessionWriteBlocked && ! owner._endSessionPending;
         (void)SetEvent(release); // timeout/readback/false cases release only after the window procedure returned
     };
 
@@ -488,6 +489,18 @@ int Application::RunFileEndSessionSelfTest() noexcept
                          output.native().size());
             return 5;
         }
+        std::optional<FileOutputVersion> acceptedArchiveVersion;
+        std::optional<ProjectFolderVersion> acceptedFolderVersion;
+        if (project)
+        {
+            // Project fault cases exercise ordinary Save against the version an open accepted.
+            auto opened = LoadProject(output.c_str());
+            if (opened.status != ProjectIoStatus::Ok || opened.archive == scenario.folder ||
+                (scenario.folder ? ! opened.folderVersion : ! opened.archiveVersion))
+                return 5;
+            acceptedArchiveVersion = std::move(opened.archiveVersion);
+            acceptedFolderVersion  = std::move(opened.folderVersion);
+        }
         wil::unique_hfile outputReader;
         if (scenario.lockedOutput)
         {
@@ -507,7 +520,12 @@ int Application::RunFileEndSessionSelfTest() noexcept
         const auto undoCount     = _session.history.UndoCount();
         const auto presents      = _renderer.PresentCount();
         const auto notices       = _errorsShown;
-        _documentPath            = L"before-session-write.prism";
+        const auto outputPath    = output.wstring();
+        const auto originalPath  = project ? outputPath : L"before-session-write.prism";
+        _documentPath            = originalPath;
+        _documentIsArchive       = ! scenario.folder;
+        _documentArchiveVersion  = std::move(acceptedArchiveVersion);
+        _documentFolderVersion   = std::move(acceptedFolderVersion);
         _projectSaveTestGate     = project ? std::make_shared<ProjectSaveTestGate>() : nullptr;
         _exportWorkTestGate      = ! project ? std::make_shared<ExportWorkTestGate>() : nullptr;
         _endSessionWriteTestGate = std::make_shared<EndSessionWriteTestGate>();
@@ -561,7 +579,8 @@ int Application::RunFileEndSessionSelfTest() noexcept
                                     PeekMessageW(&earlierPrompt, _window.get(), kEndSessionMessage, kEndSessionMessage, PM_REMOVE) != FALSE &&
                                     earlierPrompt.wParam == static_cast<WPARAM>(_endSessionGeneration);
         }
-        State state{*this, scenario, QueueHostInput(HostWriteInput{scenario.format, false, output.wstring()}), output.wstring(), revision};
+        const auto request = project ? HostWriteInput{scenario.format} : HostWriteInput{scenario.format, false, outputPath};
+        State state{*this, scenario, QueueHostInput(request), outputPath, originalPath, revision};
         state.earlierQueryHeld = earlierQueryHeld;
         if (SettleJobs(_jobs, 25000, dispatch, &state) != SettleResult::Settled)
             std::_Exit(5);
@@ -650,7 +669,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
         expect(outputCorrect, "publication-is-literal-or-old-file-is-byte-exact");
         expect(_session.history.CurrentRevision() == revision && _session.history.UndoCount() == undoCount &&
                    _session.history.IsModified() == (! scenario.savedReadback && (! project || ! workerPublished)) &&
-                   _documentPath == (project && workerPublished ? output.wstring() : L"before-session-write.prism"),
+                   _documentPath == (project && workerPublished ? outputPath : originalPath),
                "only-current-save-completion-marks-its-published-revision");
         expect(! _projectSaveTicket && ! _projectSaveStamp && ! _projectSaveWrite && ! _exportTicket && ! _exportStamp && ! _exportWrite &&
                    ! _historyWork.Busy() && ! _activeHostRequest && _jobs.ReservedMemoryBytes() == 0 && _hostInputBudget.Used() == 0 &&
@@ -810,7 +829,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
                    "injected-final-rollback-error-never-starts-recovery-timers");
             expect(_session.ActiveLayerID() == active && _session.ActiveLayer() && _session.ActiveLayer()->asset &&
                        HasLiteralPixel(_session.ActiveLayer()->asset->image, 191) && _session.history.CurrentRevision() == revision &&
-                       _session.history.UndoCount() == undoCount && _session.history.IsModified() && _documentPath == L"before-session-write.prism" &&
+                       _session.history.UndoCount() == undoCount && _session.history.IsModified() && _documentPath == originalPath &&
                        _errorsShown == notices + 1 && _lastErrorId == IDS_ERROR_SAVE_PROJECT,
                    "failed-rollback-preserves-source-history-path-and-one-notice-authority");
         }
@@ -898,7 +917,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
             expect(GetFileAttributesW(output.c_str()) == INVALID_FILE_ATTRIBUTES && HasNoOwnedSaveSiblings(output, true),
                    "native-recovery-leaves-truthful-destination-absence-and-only-recovery-backup");
             expect(HasLiteralPixel(_session.Document()->layers.front().asset->image, 191) && _session.history.CurrentRevision() == revision &&
-                       _session.history.UndoCount() == undoCount && _session.history.IsModified() && _documentPath == L"before-session-write.prism",
+                       _session.history.UndoCount() == undoCount && _session.history.IsModified() && _documentPath == originalPath,
                    "native-recovery-failure-preserves-dirty-source-path-and-history-authority");
         }
         if (scenario.timeoutFault)
@@ -937,7 +956,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
                    "posttimeout-failure-preserves-exact-reloadable-old-project-and-retires-staging");
             expect(state.receipt.Read().outcome == HostOutcome::Cancelled && state.receipt.Read().error == E_ABORT && _errorsShown == notices &&
                        _session.history.CurrentRevision() == revision && _session.history.UndoCount() == undoCount && _session.history.IsModified() &&
-                       HasLiteralPixel(_session.Document()->layers.front().asset->image, 191) && _documentPath == L"before-session-write.prism",
+                       HasLiteralPixel(_session.Document()->layers.front().asset->image, 191) && _documentPath == originalPath,
                    "cancelled-stamp-keeps-one-quiet-cancelled-receipt-and-no-late-save-authority");
             expect(state.originalHeldAfter && ! _projectSaveTicket && ! _projectSaveStamp && ! _projectSaveWrite && ! _historyWork.Busy() &&
                        ! _activeHostRequest && _jobs.ReservedMemoryBytes() == 0 && _hostInputBudget.Used() == 0 && _renderer.PresentCount() == presents,
@@ -959,7 +978,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
             expect(ImportImageFile(output.c_str(), 2, decoded) == ImageCodecStatus::Ok && HasLiteralPixel(decoded.image, 32, jpeg ? 3 : 0),
                    "failed-native-publication-keeps-independent-reloadable-old-pixels");
             expect(HasLiteralPixel(_session.Document()->layers.front().asset->image, 191) && _session.history.CurrentRevision() == revision &&
-                       _session.history.UndoCount() == undoCount && _session.history.IsModified() && _documentPath == L"before-session-write.prism",
+                       _session.history.UndoCount() == undoCount && _session.history.IsModified() && _documentPath == originalPath,
                    "actual-native-export-error-keeps-dirty-source-history-and-project-path");
             expect(state.originalHeldAfter && ! _exportTicket && ! _exportStamp && ! _exportWrite && ! _historyWork.Busy() && ! _activeHostRequest &&
                        _jobs.ReservedMemoryBytes() == 0 && _hostInputBudget.Used() == 0 && _gpuWork.LentCount() == 0 && ! _gpuWork.HasPending() &&
@@ -998,7 +1017,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
             expect(state.receipt.Read().outcome == HostOutcome::Failed && state.receipt.Read().error == E_FAIL && _errorsShown == notices + 1 &&
                        _lastErrorId == IDS_ERROR_SAVE_PROJECT && HasLiteralPixel(_session.Document()->layers.front().asset->image, 191) &&
                        _session.history.CurrentRevision() == revision && _session.history.UndoCount() == undoCount && _session.history.IsModified() &&
-                       _documentPath == L"before-session-write.prism",
+                       _documentPath == originalPath,
                    "actual-native-asset-error-applies-one-failed-receipt-notice-and-no-late-source-authority");
             expect(state.originalHeldAfter && ! _projectSaveTicket && ! _projectSaveStamp && ! _projectSaveWrite && ! _historyWork.Busy() &&
                        ! _activeHostRequest && _jobs.ReservedMemoryBytes() == 0 && _hostInputBudget.Used() == 0 && _renderer.PresentCount() == presents,
