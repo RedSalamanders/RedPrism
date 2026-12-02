@@ -463,7 +463,8 @@ int Application::RunProjectSaveSelfTest() noexcept
                                   : owner._session.history.CurrentRevision() == state.revision) &&
                      owner._session.history.IsModified();
         const bool afterPublication = owner._projectSaveTestGate->afterPublication;
-        const bool existingOutput   = state.mode == Mode::CancelClosePublished || state.mode == Mode::GuardedFolderConflict;
+        const bool existingOutput =
+            state.mode == Mode::CancelClosePublished || state.mode == Mode::GuardedFolderConflict || state.mode == Mode::DistinctExistingFolder;
         state.held = state.held && ((GetFileAttributesW(state.output.c_str()) != INVALID_FILE_ATTRIBUTES) == (existingOutput || afterPublication));
         owner.OnCommand(ChromeHost::kCommandZoomActual);
         state.held = state.held && owner._session.history.CurrentRevision() == state.settledRevision.value_or(state.revision);
