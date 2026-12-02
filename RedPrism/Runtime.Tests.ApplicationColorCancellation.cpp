@@ -40,7 +40,19 @@ int Application::RunColorCancellationSelfTest() noexcept
     CancelColorEdit();
     if (! settle())
         return fail(L"Earlier work did not settle before production panel cancellation.\n");
-    const auto cleanup = wil::scope_exit([&]() noexcept
+    std::wstring saveDirectory;
+    std::array<std::wstring, 2> saveOutputs;
+    bool ownsSaveDirectory{};
+    const auto removeSaveFixtures = wil::scope_exit([&]() noexcept
+    {
+        if (ownsSaveDirectory)
+        {
+            for (const auto& output : saveOutputs)
+                (void)DeleteFileW(output.c_str());
+            (void)RemoveDirectoryW(saveDirectory.c_str());
+        }
+    });
+    const auto cleanup            = wil::scope_exit([&]() noexcept
     {
         if (_colorWorkTestGate)
             (void)SetEvent(_colorWorkTestGate->release.get());
@@ -277,10 +289,16 @@ int Application::RunColorCancellationSelfTest() noexcept
     const DWORD temporaryLength = GetTempPathW(static_cast<DWORD>(temporary.size()), temporary.data());
     if (! temporaryLength || temporaryLength >= temporary.size())
         return fail(L"The Cancel writer fixture could not obtain a bounded temporary directory.\n");
-    const std::wstring output = std::wstring(temporary.data()) + L"RedPrism-panel-cancel-" + std::to_wstring(GetCurrentProcessId()) + L".prism";
-    const auto deleteOutput   = wil::scope_exit([&]() noexcept { (void)DeleteFileW(output.c_str()); });
+    saveDirectory     = std::wstring(temporary.data(), temporaryLength) + L"RedPrism-panel-cancel-" + Guid::Generate().ToString();
+    ownsSaveDirectory = CreateDirectoryW(saveDirectory.c_str(), nullptr) != FALSE;
+    if (! ownsSaveDirectory)
+        return fail(L"The Cancel writer fixture could not create its exclusive directory.\n");
+    // Each younger Save is create-only. The metadata case cannot borrow
+    // approval to replace the earlier raster case's successfully saved file.
+    saveOutputs = {saveDirectory + L"\\raster.prism", saveDirectory + L"\\metadata.prism"};
     for (const bool metadata : {false, true})
     {
+        const auto& output = saveOutputs[metadata ? 1u : 0u];
         for (const auto younger : {Younger::Save, Younger::Tool, Younger::SizeCard, Younger::CloseProject})
         {
             if (! prepare(metadata ? std::size_t{1} : adjustmentKinds.size()))
