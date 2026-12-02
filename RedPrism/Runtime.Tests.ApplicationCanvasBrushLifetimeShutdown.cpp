@@ -141,7 +141,7 @@ int Application::RunStandaloneCanvasLifetimeShutdownSelfTest(HINSTANCE instance)
         std::optional<ProjectFolderVersion> acceptedSaveFixture;
         const auto cleanSaveFixture = wil::scope_exit([&]() noexcept
         {
-            if (! saveFixture.empty())
+            if (acceptedSaveFixture)
             {
                 std::error_code error;
                 std::filesystem::remove_all(saveFixture, error);
@@ -164,7 +164,10 @@ int Application::RunStandaloneCanvasLifetimeShutdownSelfTest(HINSTANCE instance)
             if (! GetTempPathW(MAX_PATH, temporary))
                 return 5;
             saveFixture = std::filesystem::path(temporary) / (L"RedPrism-Shutdown-" + Guid::Generate().ToString());
-            if (SaveProject(saveFixture.c_str(), owner->_session.Document().value(), owner->_session.ActiveLayerID(), false) != ProjectIoStatus::Ok)
+            const std::optional<ProjectFolderVersion> vacant;
+            if (SaveProject(
+                    saveFixture.c_str(), owner->_session.Document().value(), owner->_session.ActiveLayerID(), false, {}, {}, {}, nullptr, nullptr, &vacant) !=
+                ProjectIoStatus::Ok)
                 return 5;
             const auto opened = LoadProject(saveFixture.c_str());
             if (opened.status != ProjectIoStatus::Ok || ! opened.folderVersion)
@@ -340,5 +343,5 @@ int Application::RunStandaloneCanvasLifetimeShutdownSelfTest(HINSTANCE instance)
         expect(consumedQuit, scenario.name, "fixture-quit-consumed-before-next-application");
     }
     std::printf("canvas-brush-lifetime-shutdown summary: %u checks, %u failures\n", checks, failures);
-    return checks == 104 && failures == 0 ? 0 : 5;
+    return checks == 106 && failures == 0 ? 0 : 5;
 }
