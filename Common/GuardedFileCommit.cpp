@@ -117,8 +117,10 @@ namespace
                                         OPEN_EXISTING,
                                         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
                                         nullptr)};
+    if (! guard)
+        return resultStatus(HRESULT_FROM_WIN32(GetLastError()));
     FileOutputVersion held{};
-    if (! guard || FAILED(ReadFileOutputVersion(guard.get(), held)) || held != target.acceptedVersion.value())
+    if (FAILED(ReadFileOutputVersion(guard.get(), held)) || held != target.acceptedVersion.value())
         return kOutputVersionConflict;
 
     checkpoint(FileOutputPublishStage::BeforeFinalCheck);
@@ -129,7 +131,7 @@ namespace
     rename->Flags        = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
     const HRESULT result = policy.forceClassic ? HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) : renameTemporary(FileRenameInfoEx);
     if (result != HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) && result != HRESULT_FROM_WIN32(ERROR_INVALID_FUNCTION) &&
-        result != HRESULT_FROM_WIN32(ERROR_INVALID_PARAMETER) && result != HRESULT_FROM_WIN32(ERROR_CALL_NOT_IMPLEMENTED) && result != E_ACCESSDENIED)
+        result != HRESULT_FROM_WIN32(ERROR_INVALID_PARAMETER) && result != HRESULT_FROM_WIN32(ERROR_CALL_NOT_IMPLEMENTED))
         return resultStatus(result);
 
     // A classic replacement needs the target guard closed. Recheck the name after releasing it.

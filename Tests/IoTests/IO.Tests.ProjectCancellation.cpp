@@ -430,7 +430,9 @@ void RunPublishedSave(const std::filesystem::path& root,
     const std::string siblingName = std::string(caseName) + ".preserves-unrelated-sentinel";
     Expect(probe.visits[StageIndex(ProjectIoStage::Published)] > 0, stageName.c_str());
     Expect(status == ProjectIoStatus::Ok && source.stop_requested(), statusName.c_str());
-    Expect(ReadText(temporarySentinel / L"sentinel.txt") == "unrelated temp-name sibling", siblingName.c_str());
+    Expect(ReadText(temporarySentinel / L"sentinel.txt") == "unrelated temp-name sibling" &&
+               ReadText(oldSentinel / L"sentinel.txt") == "preexisting old sibling",
+           siblingName.c_str());
 
     const ProjectLoadResult loaded             = LoadProject(destination.c_str());
     const std::string contentName              = std::string(caseName) + ".publishes-new-literal-content";

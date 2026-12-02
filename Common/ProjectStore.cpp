@@ -20,9 +20,13 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include <windows.h>
+#include <winternl.h>
+
+#pragma comment(lib, "ntdll.lib")
 #include <yyjson.h>
 
 #pragma warning(push)
@@ -1851,8 +1855,31 @@ constexpr unsigned int kMaxCleanupDepth = 128;
     }
 }
 
+[[nodiscard]] std::vector<std::uint64_t> PrepareFolderRename(const std::wstring& destination)
+{
+    const auto nameBytes = destination.size() * sizeof(wchar_t);
+    const auto size      = offsetof(FILE_RENAME_INFO, FileName) + nameBytes + sizeof(wchar_t);
+    std::vector<std::uint64_t> storage((size + sizeof(std::uint64_t) - 1) / sizeof(std::uint64_t));
+    auto* const rename     = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
+    rename->FileNameLength = static_cast<DWORD>(nameBytes);
+    std::memcpy(rename->FileName, destination.data(), nameBytes);
+    return storage;
+}
+
+[[nodiscard]] DWORD RenameFolder(HANDLE folder, std::vector<std::uint64_t>& request) noexcept
+{
+    // Zero-initialized flags require a vacant destination name.
+    const auto size = static_cast<DWORD>(request.size() * sizeof(std::uint64_t));
+    return SetFileInformationByHandle(folder, FileRenameInfo, request.data(), size) ? ERROR_SUCCESS : GetLastError();
+}
+
 [[nodiscard]] bool RestoreDirectory(
-    const std::wstring& backup, const std::wstring& dest, std::uint32_t& failure, ProjectSaveFaultPolicy faultPolicy, ProjectIoObserver observer) noexcept
+    const std::wstring& backup,
+    const ProjectFolderVersion& expected,
+    std::vector<std::uint64_t>& rename,
+    std::uint32_t& failure,
+    ProjectSaveFaultPolicy faultPolicy,
+    ProjectIoObserver observer) noexcept
 {
     failure = RequestedFailure(faultPolicy, ProjectSaveFaultStage::RollbackRename);
     if (failure != 0)
@@ -1864,9 +1891,21 @@ constexpr unsigned int kMaxCleanupDepth = 128;
     wil::unique_handle retryTimer;
     for (std::size_t attempt = 0;; ++attempt)
     {
-        if (MoveFileW(backup.c_str(), dest.c_str()))
-            return true;
-        failure = GetLastError();
+        const auto folder = OpenProjectEntry(backup, DELETE);
+        if (! folder)
+            failure = GetLastError();
+        else
+        {
+            ProjectFolderVersion root{};
+            if (! ReadProjectFolderRoot(folder.get(), root) || root.volume != expected.volume || root.fileId != expected.fileId)
+            {
+                failure = ERROR_REVISION_MISMATCH;
+                return false;
+            }
+            failure = RenameFolder(folder.get(), rename);
+            if (failure == ERROR_SUCCESS)
+                return true;
+        }
         if ((failure != ERROR_ACCESS_DENIED && failure != ERROR_SHARING_VIOLATION) || attempt == retryDelays100ns.size())
             return false;
         if (! retryTimer)
@@ -1884,24 +1923,6 @@ constexpr unsigned int kMaxCleanupDepth = 128;
         if (RequestedFailure(faultPolicy, ProjectSaveFaultStage::RecoveryTimerWait) != 0 || WaitForSingleObject(retryTimer.get(), 1000) != WAIT_OBJECT_0)
             return false;
     }
-}
-
-[[nodiscard]] std::vector<std::uint64_t> PrepareFolderRename(const std::wstring& destination)
-{
-    const auto nameBytes = destination.size() * sizeof(wchar_t);
-    const auto size      = offsetof(FILE_RENAME_INFO, FileName) + nameBytes + sizeof(wchar_t);
-    std::vector<std::uint64_t> storage((size + sizeof(std::uint64_t) - 1) / sizeof(std::uint64_t));
-    auto* const rename     = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
-    rename->FileNameLength = static_cast<DWORD>(nameBytes);
-    std::memcpy(rename->FileName, destination.data(), nameBytes);
-    return storage;
-}
-
-[[nodiscard]] DWORD RenameFolder(HANDLE folder, std::vector<std::uint64_t>& request) noexcept
-{
-    // Zero-initialized flags require a vacant destination name.
-    const auto size = static_cast<DWORD>(request.size() * sizeof(std::uint64_t));
-    return SetFileInformationByHandle(folder, FileRenameInfo, request.data(), size) ? ERROR_SUCCESS : GetLastError();
 }
 
 [[nodiscard]] ProjectIoStatus RotateDestination(const std::wstring& dest,
@@ -1964,18 +1985,182 @@ constexpr unsigned int kMaxCleanupDepth = 128;
     }
 }
 
-void CleanupPublishedBackup(const std::wstring& backup,
-                            const std::wstring& staging,
-                            const ProjectFolderVersion& accepted,
-                            ProjectSaveFaultPolicy faultPolicy,
-                            ProjectIoObserver observer,
-                            TreeCleanupBuffer& scratch)
+constexpr std::array<char, 8> kProjectRecoverySignature{'R', 'P', 'R', 'E', 'C', '0', '0', '1'};
+
+struct ProjectRecoveryRecord final
+{
+    std::array<char, 8> signature{};
+    std::uint64_t volume = 0;
+    std::array<std::uint8_t, 16> directoryId{};
+    std::array<std::uint8_t, 16> parentId{};
+    ProjectFolderVersion project{};
+    std::array<wchar_t, 256> destinationLeaf{};
+};
+static_assert(std::has_unique_object_representations_v<ProjectRecoveryRecord>);
+
+struct ProjectRecovery final
+{
+    ProjectRecovery() = default;
+    ProjectRecovery(const ProjectRecovery&) = delete;
+    ProjectRecovery& operator=(const ProjectRecovery&) = delete;
+
+    std::wstring root;
+    std::wstring leaf;
+    std::wstring backup;
+    std::wstring retired;
+    std::wstring recordPath;
+    wil::unique_hfile parent;
+    wil::unique_hfile directory;
+    wil::unique_hfile record;
+    ProjectRecoveryRecord note{};
+};
+
+[[nodiscard]] bool PrepareProjectRecovery(const std::wstring& dest, ProjectRecovery& recovery)
+{
+    const std::filesystem::path path(dest);
+    const auto leaf = path.filename().native();
+    if (leaf.empty() || leaf.size() >= recovery.note.destinationLeaf.size())
+        return false;
+    recovery.root = FullPath((dest + L".rpb").c_str(), Win32FilePath::Use::Directory);
+    if (recovery.root.empty())
+        return false;
+    recovery.leaf       = leaf + L".rpb";
+    recovery.backup     = FullPath((recovery.root + L"\\project").c_str(), Win32FilePath::Use::Directory);
+    recovery.retired    = FullPath((recovery.root + L"\\retired").c_str(), Win32FilePath::Use::Directory);
+    recovery.recordPath = FullPath((recovery.root + L"\\record").c_str(), Win32FilePath::Use::File);
+    // A read-attributes-only pin permits child renames on ReFS. Directory enumeration access here would
+    // change the sharing requirements of otherwise independent writes to this parent.
+    recovery.parent.reset(CreateFileW(path.parent_path().c_str(),
+                                      FILE_READ_ATTRIBUTES,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                      nullptr,
+                                      OPEN_EXISTING,
+                                      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                                      nullptr));
+    ProjectFolderVersion parent{};
+    if (recovery.backup.empty() || recovery.retired.empty() || recovery.recordPath.empty() || ! recovery.parent || ! ReadProjectFolderRoot(recovery.parent.get(), parent))
+        return false;
+    recovery.note.signature = kProjectRecoverySignature;
+    recovery.note.volume    = parent.volume;
+    recovery.note.parentId  = parent.fileId;
+    std::copy(leaf.begin(), leaf.end(), recovery.note.destinationLeaf.begin());
+    return true;
+}
+
+void RetireProjectRecovery(ProjectRecovery& recovery, ProjectIoObserver observer) noexcept
+{
+    const FILE_DISPOSITION_INFO remove{TRUE};
+    if (recovery.record)
+    {
+        auto disposition = remove;
+        if (! SetFileInformationByHandle(recovery.record.get(), FileDispositionInfo, &disposition, sizeof(disposition)))
+        {
+            Report(observer, ProjectIoStage::BackupCleanupFailed, GetLastError());
+            return;
+        }
+        recovery.record.reset();
+    }
+    if (recovery.directory)
+    {
+        auto disposition = remove;
+        // Directory deletion checks emptiness. No contents besides the owned record are removed here.
+        if (! SetFileInformationByHandle(recovery.directory.get(), FileDispositionInfo, &disposition, sizeof(disposition)))
+            Report(observer, ProjectIoStage::BackupCleanupFailed, GetLastError());
+    }
+}
+
+[[nodiscard]] DWORD CreateProjectRecovery(ProjectRecovery& recovery, const ProjectFolderVersion& project) noexcept
+{
+    // Acquire the newly created object in the same call. An existing name cannot produce an owned handle.
+    const auto nameBytes = static_cast<USHORT>(recovery.leaf.size() * sizeof(wchar_t));
+    UNICODE_STRING name{nameBytes, nameBytes, recovery.leaf.data()};
+    OBJECT_ATTRIBUTES attributes{};
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, recovery.parent.get(), nullptr);
+    IO_STATUS_BLOCK created{};
+    const NTSTATUS status = NtCreateFile(recovery.directory.put(),
+                                         FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE,
+                                         &attributes,
+                                         &created,
+                                         nullptr,
+                                         FILE_ATTRIBUTE_NORMAL,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                         FILE_CREATE,
+                                         FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+                                         nullptr,
+                                         0);
+    if (status < 0)
+        return RtlNtStatusToDosError(status);
+    ProjectFolderVersion root{};
+    if (! ReadProjectFolderRoot(recovery.directory.get(), root) || root.volume != recovery.note.volume)
+        return ERROR_REVISION_MISMATCH;
+    recovery.note.directoryId = root.fileId;
+    recovery.note.project     = project;
+    recovery.record.reset(CreateFileW(recovery.recordPath.c_str(),
+                                      GENERIC_WRITE | DELETE,
+                                      0,
+                                      nullptr,
+                                      CREATE_NEW,
+                                      FILE_FLAG_OPEN_REPARSE_POINT,
+                                      nullptr));
+    if (! recovery.record)
+        return GetLastError();
+    constexpr auto bytes = static_cast<DWORD>(sizeof(ProjectRecoveryRecord));
+    DWORD written{};
+    if (! WriteFile(recovery.record.get(), &recovery.note, bytes, &written, nullptr))
+        return GetLastError();
+    if (written != bytes)
+        return ERROR_WRITE_FAULT;
+    return FlushFileBuffers(recovery.record.get()) ? ERROR_SUCCESS : GetLastError();
+}
+
+[[nodiscard]] bool ReadProjectRecovery(ProjectRecovery& recovery, CancelToken cancellation)
+{
+    recovery.directory.reset(CreateFileW(recovery.root.c_str(),
+                                         FILE_READ_ATTRIBUTES | DELETE,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                         nullptr,
+                                         OPEN_EXISTING,
+                                         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                                         nullptr));
+    ProjectFolderVersion root{};
+    if (! recovery.directory || ! ReadProjectFolderRoot(recovery.directory.get(), root) || root.volume != recovery.note.volume)
+        return false;
+    recovery.record.reset(CreateFileW(recovery.recordPath.c_str(),
+                                      GENERIC_READ | DELETE,
+                                      FILE_SHARE_READ,
+                                      nullptr,
+                                      OPEN_EXISTING,
+                                      FILE_FLAG_OPEN_REPARSE_POINT,
+                                      nullptr));
+    FileOutputVersion file{};
+    ProjectRecoveryRecord observed{};
+    constexpr auto bytes = static_cast<DWORD>(sizeof(ProjectRecoveryRecord));
+    DWORD read{};
+    if (! recovery.record || FAILED(ReadFileOutputVersion(recovery.record.get(), file)) || file.size != bytes ||
+        ! ReadFile(recovery.record.get(), &observed, bytes, &read, nullptr) || read != bytes || observed.signature != kProjectRecoverySignature ||
+        observed.volume != root.volume || observed.directoryId != root.fileId || observed.parentId != recovery.note.parentId ||
+        observed.destinationLeaf.back() != L'\0' ||
+        CompareStringOrdinal(observed.destinationLeaf.data(), -1, recovery.note.destinationLeaf.data(), -1, TRUE) != CSTR_EQUAL)
+        return false;
+    const auto backup = ObserveProjectFolderVersion(recovery.backup, cancellation);
+    if (! backup || ! SameMovedProjectFolder(*backup, observed.project))
+        return false;
+    recovery.note = observed;
+    return true;
+}
+
+[[nodiscard]] bool CleanupPublishedBackup(const std::wstring& backup,
+                                          const std::wstring& staging,
+                                          const ProjectFolderVersion& accepted,
+                                          ProjectSaveFaultPolicy faultPolicy,
+                                          ProjectIoObserver observer,
+                                          TreeCleanupBuffer& scratch)
 {
     const auto report = [&](DWORD error) noexcept { Report(observer, ProjectIoStage::BackupCleanupFailed, error); };
     if (const DWORD error = RequestedFailure(faultPolicy, ProjectSaveFaultStage::BackupCleanup); error != ERROR_SUCCESS)
     {
         report(error);
-        return;
+        return false;
     }
     auto retireName  = PrepareFolderRename(staging);
     auto restoreName = PrepareFolderRename(backup);
@@ -1983,20 +2168,20 @@ void CleanupPublishedBackup(const std::wstring& backup,
     if (! held)
     {
         report(GetLastError());
-        return;
+        return false;
     }
     if (ObserveProjectFolderVersion(backup, {}, held.get()) != accepted)
     {
         report(ERROR_REVISION_MISMATCH);
-        return;
+        return false;
     }
     if (const DWORD error = RenameFolder(held.get(), retireName); error != ERROR_SUCCESS)
     {
         report(error);
-        return;
+        return false;
     }
     held.reset();
-    auto restore       = wil::scope_exit([&]() noexcept
+    auto restore = wil::scope_exit([&]() noexcept
     {
         const auto folder = OpenProjectEntry(staging, DELETE);
         ProjectFolderVersion root{};
@@ -2010,15 +2195,18 @@ void CleanupPublishedBackup(const std::wstring& backup,
     if (! retired || ! SameMovedProjectFolder(*retired, accepted))
     {
         report(ERROR_REVISION_MISMATCH);
-        return;
+        return false;
     }
-    if (DeleteTree(staging, ProjectSaveFaultStage::BackupCleanup, ProjectIoStage::BackupCleanupFailed, {}, observer, scratch))
-        restore.release();
+    if (! DeleteTree(staging, ProjectSaveFaultStage::BackupCleanup, ProjectIoStage::BackupCleanupFailed, {}, observer, scratch))
+        return false;
+    restore.release();
+    return true;
 }
 
 [[nodiscard]] ProjectIoStatus SaveExploded(const std::wstring& dest,
                                            const std::wstring& staging,
                                            const std::optional<ProjectFolderVersion>& accepted,
+                                           const std::optional<ProjectFolderVersion>* requested,
                                            CancelToken cancellation,
                                            ProjectIoObserver observer,
                                            ProjectSaveFaultPolicy faultPolicy,
@@ -2027,83 +2215,87 @@ void CleanupPublishedBackup(const std::wstring& backup,
 {
     if (cancellation.IsCancelled())
         return ProjectIoStatus::Cancelled;
-    const std::wstring backupCandidate = dest + L".old";
-    std::wstring backup;
-    if (FAILED(Win32FilePath::PrefixResolvedPath(backupCandidate.c_str(), Win32FilePath::Use::Directory, backup)))
-        return ProjectIoStatus::Encode;
     const auto staged = published ? ObserveProjectFolderVersion(staging, cancellation) : std::nullopt;
     if (published && ! staged)
         return cancellation.IsCancelled() ? ProjectIoStatus::Cancelled : ProjectIoStatus::Conflict;
-    const auto previousBackup = accepted ? std::nullopt : ObserveProjectFolderVersion(backup, cancellation);
-    bool rotated              = false;
-    bool restore              = false;
-    auto recover              = wil::scope_exit([&]() noexcept
+
+    ProjectRecovery recovery;
+    bool retireArea = false;
+    const auto retire = wil::scope_exit([&]() noexcept
+    {
+        if (retireArea)
+            RetireProjectRecovery(recovery, observer);
+    });
+    const bool mayRecover = ! requested || requested->has_value();
+    const bool areaReady  = (accepted || mayRecover) && PrepareProjectRecovery(dest, recovery);
+    const bool prior      = ! accepted && areaReady && ReadProjectRecovery(recovery, cancellation);
+    if (cancellation.IsCancelled())
+        return ProjectIoStatus::Cancelled;
+    if (! accepted && requested && requested->has_value() && (! prior || recovery.note.project != requested->value()))
+        return ProjectIoStatus::Conflict;
+
+    auto restoreName = (accepted || prior) ? PrepareFolderRename(dest) : std::vector<std::uint64_t>{};
+    bool restore = false;
+    const auto recover = wil::scope_exit([&]() noexcept
     {
         if (! restore)
             return;
-        {
-            const auto& expected = rotated ? accepted : previousBackup;
-            const auto recovery  = OpenProjectEntry(backup);
-            ProjectFolderVersion root{};
-            if (! expected || ! recovery || ! ReadProjectFolderRoot(recovery.get(), root) || root.volume != expected->volume || root.fileId != expected->fileId)
-            {
-                Report(observer, ProjectIoStage::RollbackFailed, ERROR_REVISION_MISMATCH);
-                return;
-            }
-        }
-        {
-            std::uint32_t failure = 0;
-            if (! RestoreDirectory(backup, dest, failure, faultPolicy, observer))
-                Report(observer, ProjectIoStage::RollbackFailed, failure);
-        }
+        std::uint32_t failure = 0;
+        if (RestoreDirectory(recovery.backup, recovery.note.project, restoreName, failure, faultPolicy, observer))
+            retireArea = true;
+        else
+            Report(observer, ProjectIoStage::RollbackFailed, failure);
     });
     Report(observer, ProjectIoStage::Staged);
     if (cancellation.IsCancelled())
         return ProjectIoStatus::Cancelled;
-    // Once the first rename succeeds, finish or recover publication without interpreting a later stop
-    // as a rollback. The caller receives Ok only when the new external destination was actually published.
-    // Remove an older backup only while the current destination still exists. When a previous rollback failed,
-    // .old can be the only surviving project; keep it until new publication or restore it on another failure.
     if (accepted)
     {
+        if (! areaReady)
+            return ProjectIoStatus::Conflict;
         const auto observed = ObserveProjectFolderVersion(dest, cancellation);
         if (cancellation.IsCancelled())
             return ProjectIoStatus::Cancelled;
         if (observed != accepted)
             return ProjectIoStatus::Conflict;
-        if (! DeleteTree(backup, ProjectSaveFaultStage::BackupCleanup, ProjectIoStage::BackupCleanupFailed, faultPolicy, observer, cleanupScratch))
-            return ProjectIoStatus::Encode;
+        const DWORD claimed = CreateProjectRecovery(recovery, *accepted);
+        retireArea          = static_cast<bool>(recovery.directory);
+        if (claimed != ERROR_SUCCESS)
+        {
+            Report(observer, ProjectIoStage::DestinationToBackupFailed, claimed);
+            return claimed == ERROR_ALREADY_EXISTS || claimed == ERROR_FILE_EXISTS ? ProjectIoStatus::Conflict : ProjectIoStatus::Encode;
+        }
         std::uint32_t failure = 0;
-        const auto rotation   = RotateDestination(dest, backup, *accepted, failure, cancellation, faultPolicy, observer);
+        const auto rotation   = RotateDestination(dest, recovery.backup, *accepted, failure, cancellation, faultPolicy, observer);
         if (rotation != ProjectIoStatus::Ok)
         {
             if (rotation != ProjectIoStatus::Cancelled)
                 Report(observer, ProjectIoStage::DestinationToBackupFailed, failure);
             return rotation;
         }
-        rotated          = true;
-        restore          = true;
-        const auto moved = ObserveProjectFolderVersion(backup, {});
+        retireArea      = false;
+        restore         = true; // Rotation committed. Cancellation cannot abandon publication or rollback.
+        const auto moved = ObserveProjectFolderVersion(recovery.backup, {});
         if (! moved || ! SameMovedProjectFolder(*moved, *accepted))
         {
             Report(observer, ProjectIoStage::DestinationToBackupFailed, ERROR_REVISION_MISMATCH);
             return ProjectIoStatus::Conflict;
         }
     }
+
     std::uint32_t publishFailure = 0;
-    const auto publication       = PublishDirectory(staging, dest, publishFailure, rotated, cancellation, faultPolicy, observer);
+    const auto publication       = PublishDirectory(staging, dest, publishFailure, restore, cancellation, faultPolicy, observer);
     if (publication != ProjectIoStatus::Ok)
     {
         if (publication == ProjectIoStatus::Cancelled)
-            return publication; // Only reachable before rotation; leave any earlier recovery backup intact.
+            return publication; // A prior recovery area stays owned and untouched when this attempt cancels.
         Report(observer, ProjectIoStage::StagingToDestinationFailed, publishFailure);
-        restore = rotated || (previousBackup && ObserveProjectFolderVersion(backup, {}) == previousBackup);
         if (publishFailure == ERROR_ALREADY_EXISTS || publishFailure == ERROR_FILE_EXISTS || GetFileAttributesW(dest.c_str()) != INVALID_FILE_ATTRIBUTES)
             return ProjectIoStatus::Conflict;
+        restore = restore || prior;
         return ProjectIoStatus::Encode;
     }
-    // This is the irreversible publication fact. Cleanup faults may retain the old backup but cannot turn a
-    // published document into a failed or cancelled save.
+
     restore = false;
     Report(observer, ProjectIoStage::Published);
     try
@@ -2113,16 +2305,18 @@ void CleanupPublishedBackup(const std::wstring& backup,
             const auto current = ObserveProjectFolderVersion(dest, {});
             *published         = staged && current && SameMovedProjectFolder(*current, *staged) ? current : std::nullopt;
         }
-        const auto verifiedBackup = ObserveProjectFolderVersion(backup, {});
-        if ((accepted && verifiedBackup && SameMovedProjectFolder(*verifiedBackup, *accepted)) ||
-            (! accepted && previousBackup && verifiedBackup == previousBackup))
-            CleanupPublishedBackup(backup, staging, *verifiedBackup, faultPolicy, observer, cleanupScratch);
-        else if (GetFileAttributesW(backup.c_str()) != INVALID_FILE_ATTRIBUTES)
-            Report(observer, ProjectIoStage::BackupCleanupFailed, ERROR_REVISION_MISMATCH);
+        if (accepted || prior)
+        {
+            const auto version = ObserveProjectFolderVersion(recovery.backup, {});
+            if (version && SameMovedProjectFolder(*version, recovery.note.project))
+                retireArea = CleanupPublishedBackup(recovery.backup, recovery.retired, *version, faultPolicy, observer, cleanupScratch);
+            else
+                Report(observer, ProjectIoStage::BackupCleanupFailed, ERROR_REVISION_MISMATCH);
+        }
     }
     catch (const std::bad_alloc&)
     {
-        // The destination has already been published. Keep the backup when its identity could not be checked.
+        // The destination is published. Preserve the recovery area if cleanup could not safely identify its contents.
         Report(observer, ProjectIoStage::BackupCleanupFailed, ERROR_NOT_ENOUGH_MEMORY);
     }
     return ProjectIoStatus::Ok;
@@ -2625,7 +2819,7 @@ ProjectIoStatus SaveProject(const wchar_t* path,
             if (! folderTarget)
                 return ProjectIoStatus::Conflict;
         }
-        if (acceptedFolder && (! *acceptedFolder || folderTarget != *acceptedFolder))
+        if (folderTarget && acceptedFolder && folderTarget != *acceptedFolder)
             return ProjectIoStatus::Conflict;
     }
     std::string json;
@@ -2670,7 +2864,7 @@ ProjectIoStatus SaveProject(const wchar_t* path,
         return encoded;
     }
     const auto status = zipArchive ? SaveZip(archiveTarget, json, images, files, cancellation, observer, faultPolicy, publishedArchive)
-                                   : SaveExploded(destination, staging, folderTarget, cancellation, observer, faultPolicy, *cleanupScratch, publishedFolder);
+                                   : SaveExploded(destination, staging, folderTarget, acceptedFolder, cancellation, observer, faultPolicy, *cleanupScratch, publishedFolder);
     if (status == ProjectIoStatus::Ok && ! zipArchive)
         cleanup.release(); // rotation transferred the directory; this name no longer denotes our staging.
     return status;

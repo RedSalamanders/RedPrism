@@ -846,7 +846,7 @@ void RunR6ProjectRoute(const R6Route& route, std::size_t leafLength, std::wstrin
     if (route.folderProject)
     {
         std::wstring backupApi;
-        const std::wstring backup = destination + L".old";
+        const std::wstring backup = destination + L".rpb";
         backupAbsent              = SUCCEEDED(Win32FilePath::Prepare(backup.c_str(), Win32FilePath::Use::Directory, backupApi)) &&
                                     GetFileAttributesW(backupApi.c_str()) == INVALID_FILE_ATTRIBUTES;
     }

@@ -122,7 +122,7 @@ bool ReadLiteralTree(const std::filesystem::path& root, std::vector<SessionProje
 bool HasNoOwnedSaveSiblings(const std::filesystem::path& destination, bool retainedBackup = false)
 {
     const auto stagingPrefix = destination.filename().wstring() + L".~";
-    const auto backupName    = destination.filename().wstring() + L".old";
+    const auto backupName    = destination.filename().wstring() + L".rpb";
     std::error_code error;
     std::filesystem::directory_iterator iterator(destination.parent_path(), error), end;
     if (error)
@@ -536,12 +536,12 @@ int Application::RunFileEndSessionSelfTest() noexcept
                 trace.assetStagingParentForTest  = std::filesystem::path(prepared).parent_path().wstring() + L"\\";
             }
             _projectSaveTestGate->faultStageForTest   = scenario.fault;
-            _projectSaveTestGate->faultAtVisitForTest = scenario.publishedCleanup ? 2u : 1u;
+            _projectSaveTestGate->faultAtVisitForTest = 1u;
             _projectSaveTestGate->precedingFaultStageForTest =
                 (scenario.failedRollback || nativeRecovery) ? ProjectSaveFaultStage::StagingToDestinationRename : ProjectSaveFaultStage::Count;
             _projectSaveTestGate->holdRecoveryReaderForTest = nativeRecovery;
             if (nativeRecovery)
-                _projectSaveTestGate->recoveryManifestForTest = output.wstring() + L".old\\manifest.json";
+                _projectSaveTestGate->recoveryManifestForTest = output.wstring() + L".rpb\\project\\manifest.json";
         }
         else
         {
@@ -625,7 +625,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
         bool outputCorrect = false;
         if (scenario.failedRollback || nativeRecovery)
         {
-            const std::filesystem::path backup{output.wstring() + L".old"};
+            const std::filesystem::path backup{output.wstring() + L".rpb\\project"};
             std::vector<SessionProjectEntry> retained;
             outputCorrect = ReadLiteralTree(backup, retained) && retained == oldTree;
         }
@@ -717,7 +717,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
         {
             const auto& trace = *_projectSaveTestGate;
             expect(trace.saveStatus == ProjectIoStatus::Ok && ! trace.faultTraceTruncated &&
-                       trace.faultVisits[static_cast<std::size_t>(ProjectSaveFaultStage::BackupCleanup)] == 2 &&
+                       trace.faultVisits[static_cast<std::size_t>(ProjectSaveFaultStage::BackupCleanup)] == 1 &&
                        state.receipt.Read().outcome == HostOutcome::Succeeded && state.receipt.Read().error == S_OK,
                    "postpublication-cleanup-fault-keeps-succeeded-original-receipt");
             unsigned int publications = 0, cleanupErrors = 0, staged = 0;
@@ -743,7 +743,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
             }
             expect(! trace.traceTruncated && staged == 1 && publications == 1 && cleanupErrors == 1 && stagedAt < publishedAt && publishedAt < cleanupAt,
                    "published-fact-precedes-exact-cleanup-error-once");
-            const std::filesystem::path backup{output.wstring() + L".old"};
+            const std::filesystem::path backup{output.wstring() + L".rpb\\project"};
             std::vector<SessionProjectEntry> retained;
             const auto recovered = LoadProject(backup.c_str());
             expect(ReadLiteralTree(backup, retained) && retained == oldTree && recovered.status == ProjectIoStatus::Ok &&
@@ -794,7 +794,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
             expect(! trace.traceTruncated && staged == 1 && publicationErrors == 1 && rollbackErrors == 1 && publications == 0 && stagedAt < publicationAt &&
                        publicationAt < rollbackAt,
                    "staged-then-exact-publication-and-rollback-errors-without-publication");
-            const std::filesystem::path backup{output.wstring() + L".old"};
+            const std::filesystem::path backup{output.wstring() + L".rpb\\project"};
             const auto recovered = LoadProject(backup.c_str());
             expect(outputCorrect && recovered.status == ProjectIoStatus::Ok && recovered.document.id == oldDocument.id &&
                        recovered.activeLayerID == oldActive && recovered.document.layers.size() == 1 && recovered.document.layers.front().id == oldActive &&
@@ -817,7 +817,7 @@ int Application::RunFileEndSessionSelfTest() noexcept
         if (nativeRecovery)
         {
             const auto& trace = *_projectSaveTestGate;
-            const std::filesystem::path backup{output.wstring() + L".old"};
+            const std::filesystem::path backup{output.wstring() + L".rpb\\project"};
             wil::unique_handle deleteAccess{CreateFileW(trace.recoveryManifestForTest.c_str(),
                                                         DELETE,
                                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,

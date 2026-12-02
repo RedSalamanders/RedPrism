@@ -36,22 +36,23 @@ names are preserved. Directory paths use the extended spelling from 248 UTF-16 u
 long DOS/UNC paths are converted only after ordinary parsing components are resolved or refused. Input/output
 aliasing cannot discard the source spelling during prefix construction.
 
-Atomic save: exploded projects write into an exclusively created, unique staging directory in the exact
-destination parent using the sibling naming rule below, then rotate `dest` → `dest.old` and staging → `dest`. Before moving `dest`, the writer must
-remove the reserved prior `dest.old`; if that cleanup fails, it leaves `dest` untouched, reports the cleanup error
-and does not publish. A cleanup already in progress may partially remove the older backup; a fault injected before
-the cleanup starts leaves both trees untouched. If `dest` → `dest.old` fails, `dest` remains the current project and the save
-fails. If staging → `dest` fails after the first rename, the writer attempts `dest.old` → `dest` even if
-cancellation arrives. A successful rollback leaves the original tree at `dest` and the save fails. If rollback also
-fails, the save fails without a `Published` report; the old complete tree remains at `dest.old` for recovery, the
-new staging tree is cleaned up when possible, and the failure observer receives both rename errors. When a save
-is retried while `dest` is absent, retain the surviving `dest.old` through the new publication attempt; a failed
-attempt must restore or preserve that same recovery tree. Remove that backup only after successful publication.
-After staging → `dest` succeeds, report `Published` and return `Ok`. Before removing the recovery backup, verify its accepted
-version on an open directory handle and move it through that handle into the save's vacant staging name. Verify its
-members after the move, then remove the owned tree. If the backup changes before the move, preserve it and report
-the conflict. If cleanup fails after the move, return the surviving tree to `dest.old` when that name is vacant.
-The cleanup observer reports the exact failure and both recovery names remain available for inspection.
+Atomic save: exploded projects write into a unique, exclusively created staging directory in the same parent.
+Before rotating an existing destination, the writer exclusively creates `dest.rpb` and flushes its `record`.
+The record binds the recovery directory, parent and destination leaf to the accepted project's volume, root
+identity and member digest. The writer moves the accepted destination into `dest.rpb/project` through the verified
+source handle. An occupied recovery name refuses rotation. An arbitrary `dest.old` is neither a source nor a cleanup target.
+
+If staging → `dest` fails after rotation, the writer attempts to restore `dest.rpb/project` even if cancellation
+arrives. A successful rollback restores the original project and reports the failed save. If rollback also fails,
+the observer receives both rename errors, no publication is reported and the complete original remains available
+under `dest.rpb/project`. A retry may recover an absent destination only when the on-disk record and the retained
+project still match. An explicit create-only save uses a vacant destination and leaves earlier recovery files alone.
+
+After staging → `dest` succeeds, report `Published` and return `Ok`. Before cleanup, verify the retained project
+and move it by handle to `dest.rpb/retired`. Verify its members there before removing it. If cleanup leaves part of
+the tree, return the surviving portion to `dest.rpb/project` when vacant. Inspect either location after a cleanup
+failure. The `record` and container are retired by handle only when the owned contents are gone. Use a new
+destination or inspect and preserve the retained recovery files before retrying against an occupied recovery name.
 
 Before the first successful rotation rename, a **native** destination-to-backup rename error
 `ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION` permits at most two additional attempts after one-shot worker
@@ -83,7 +84,7 @@ most three attempts. Between attempts, the calling IO worker blocks on a one-sho
 25 ms then 100 ms delays; each event wait has a 1 s failure bound. There is no busy polling, healthy-save timer
 cost or UI-thread wait. `RollbackRetryScheduled` reports the immediate native error before each wait. Cancellation
 after rotation starts cannot abandon recovery. Other native errors, unavailable/failed timers and injected
-operation failures are final; exhausted recovery preserves the complete `.old` tree and reports `RollbackFailed`.
+operation failures are final; exhausted recovery preserves the complete `dest.rpb/project` tree and reports `RollbackFailed`.
 The per-save fault policy exposes separate recovery timer create/arm/wait boundaries, consulted only after a
 qualifying native rename failure. A nonzero resource fault stops recovery immediately and still reports the
 initiating native rollback error; it cannot claim successful publication or replace that error with the seam's
@@ -101,10 +102,12 @@ Read-only files are not forcibly changed. Capture and report the initiating Win3
 
 Opening an exploded project records the root identity and a bounded digest of member names, identities, sizes,
 timestamps and types. The scan observes reparse entries without following them. The save worker checks the
-accepted version before staging and again on the handle used to move the root to `dest.old`. It checks the moved
+accepted version before staging and again on the handle used to move the root to `dest.rpb/project`. It checks the moved
 tree before publication and only retires a verified recovery tree. A conflicting edit leaves the current complete
 tree recoverable and keeps the document's pending edits. A competing creation at a vacant destination is preserved.
-If a filesystem or the scan bounds prevent verification, the project can still be read and saved to a new archive.
+An explicit Save As to a distinct existing exploded project requires an accepted folder version. The current UI
+does not authorize replacement of a distinct folder, so the writer refuses before staging. A new folder target is
+create-only. If the current folder's version cannot be established, the project can still be read and saved to a new name.
 
 ZIP projects write into a unique file in the exact destination parent using the sibling naming rule below,
 opened with `ZIP_CREATE | ZIP_EXCL`. Each staged manifest and asset is flushed and closed
@@ -115,7 +118,9 @@ Opening an archive records the accepted file ID, size and timestamps for subsequ
 confirmation carries the version observed before the prompt. The writer compares it before staging and at
 publication. A competing edit, rename or creation leaves the competing bytes in place and keeps the
 document's pending edits. A destination that cannot be guarded, including a file held open without delete sharing,
-reports a conflict. A new archive name uses a non-replacing rename. A failed
+reports a conflict. With an unchanged accepted file, an access denial retains its original error. The writer
+attempts a classic rename only for an explicitly unsupported POSIX rename operation, and rechecks the accepted
+version after releasing the guard. A new archive name uses a non-replacing rename. A failed
 pre-publication staging or durability step leaves the previous destination intact and removes only the temporary
 file or directory owned by that save. Existing ZIP readers accept both stored and deflated entries. Writers store
 already encoded PNG assets and deflate the manifest.
@@ -140,8 +145,8 @@ tradeoffs; bounded parallel asset encoding remains tracked in P1.7.
 Generated staging uses `<destination-leaf>.~<guid>` when its leaf fits 255 UTF-16 units. Otherwise it uses
 `RedPrism.~<guid>` in the exact same parent. The 38-unit GUID suffix remains unique; creation is exclusive,
 and cleanup addresses only the exact owned path. Empty or over-255 destination leaves and invalid/oversized
-suffixes refuse preparation. This shared rule also applies to PNG/JPEG export. The reserved `dest.old` recovery
-name retains its existing semantics and must independently fit the filesystem's component limit.
+suffixes refuse preparation. This shared rule also applies to PNG/JPEG export. The deterministic `dest.rpb` recovery name
+must independently fit the filesystem's component limit.
 
 The native behavior uses this 255-unit bound without querying every destination volume. Current runtime
 evidence covers local fixed NTFS and ReFS volumes reporting that limit, not arbitrary or remote filesystems.
@@ -308,11 +313,11 @@ not throw, wait or access UI. Stop before the final publication check preserves 
 temporary siblings. Once exploded rotation begins, finish or recover it without treating a later stop as a
 rollback. It reports distinct destination-to-backup, staging-to-destination, rollback, backup-cleanup and
 staging-cleanup failures with the immediate operation error. Successful file replacement/directory publication
-reports `Published` and `Ok` even when stop arrives afterward. A rollback failure keeps the old tree under `.old`
+reports `Published` and `Ok` even when stop arrives afterward. A rollback failure keeps the old tree under `dest.rpb/project`
 when it cannot be restored to the destination; no `Published` event is emitted. A post-publication cleanup failure
 leaves the published result successful and the old backup available. Staging cleanup failures are reported while
 preserving the save's original status. These events do not broaden cleanup beyond the exact owned staging path or
-reserved `.old` path.
+the verified recovery area.
 Host writer jobs must separately retain this external publication fact, because scheduler cancellation can
 still override their generic Finished outcome. Mark only the revision actually published.
 
@@ -390,7 +395,7 @@ a file, missing parent, self clip, blank name, zero-size transform, missing acti
 missing image as `MissingImage`; import PNG/JPEG onto a document; and prove a failed save leaves the previous
 archive intact; prove saved PNG ZIP entries use STORE and the manifest uses DEFLATE; load an older DEFLATE-encoded
 project; prove unique save staging preserves unrelated `dest.~*` entries and cleans up its own staging; inject
-exploded-save fault points for stale-backup cleanup, destination-to-backup rename, staging-to-destination rename,
+exploded-save fault points for destination-to-backup rename, staging-to-destination rename,
 rollback rename, post-publication backup cleanup and owned staging cleanup; verify exact reported errors,
 destination and backup contents, truthful `Published` and `Ok`, failed and successful retries from backup-only
 state and preservation of an unrelated sibling. Real filesystem controls exercise read-only cleanup failure,
@@ -400,7 +405,7 @@ replacement failure leaves an existing archive intact. ASan Debug is required fo
 
 `ProjectCancellationTests` adds independent literal pixels/metadata and observer-controlled stops at manifest,
 decoded/encoded asset, libzip close, staged and published boundaries for ZIP/exploded forms. Before publication
-it verifies unchanged destination/tree, `.old` and unrelated temporary siblings, no partial load/import and
+it verifies unchanged destination/tree, unrelated `.old` and other temporary siblings, no partial load/import and
 owned-temp cleanup; after publication it verifies Ok and the new literal content. These structural tests are
 not cancellation latency bounds or injected flush/device-fault qualification. Rotation faults are separate
 `rotation-fault.*` controls.

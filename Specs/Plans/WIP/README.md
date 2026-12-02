@@ -29,6 +29,8 @@ merge) in [`Completeness_2026-09-21.md`](../Done/Completeness_2026-09-21.md). Se
 The 2026-09-23 whole-codebase review and its fixes are in [`ReviewFixes_2026-09-23.md`](../Done/ReviewFixes_2026-09-23.md).
 Its deferred rows RF-1003, RF-1004 and RF-1115 belong to `UiNeverBlocks_2026-09-22.md`.
 
+- **ACTIVE**: [Ecosystem audit remediation](EcosystemAuditRemediation_2026-12-01.md) — Protect exploded project Save As and rollback ownership first. Follow with device recovery, settings migration, ARM64 runner and packaging checks. Owning specs: `IO_ProjectFormat`, `Rendering_Composition`, `Core_Settings`, `Testing_Validation`.
+
 - **DECISION**: [Merge review (merges of 21–30 October 2026)](MergeReview_2026-10-28.md) — Q1–Q15 open; CI-10 / Q16 resolved against pinned engine `19710a8a` and `Core_Changes.md`. CI-8's packaging join is fixed; its parity-test skip and comment remain. Findings owner for the live product. Do not copy its rows into another plan. Owning specs: `Core_Architecture`, `Core_PerformanceAndResources`, `Core_CrashHandling`, `Core_Changes`, `Document_Tools`, `Rendering_Composition`, `UI_ApplicationChrome`, `UI_Windowing`, `Build_Toolchain`, `Build_Packaging`, `Testing_Validation`.
 
 - **DECISION**: [Red-team delivery review (15-day window ending 31 October 2026)](RedTeamDelivery_2026-10-31.md) — WP0–WP6 sequence the open MergeReview work. CI-2, CI-3, and the ZIP-blocker reading of CI-8 are not open. Delivery sequence. Tick MergeReview when a row closes; do not keep a second copy. Owning specs: Same contracts as MergeReview, plus `Core_DxUiIntegration` and `IO_ProjectFormat`.

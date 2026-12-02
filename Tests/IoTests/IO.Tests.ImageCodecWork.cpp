@@ -556,6 +556,7 @@ void GuardedImageOutputPublication()
         Create,
         ClassicReplace,
         ClassicCommit,
+        ReadOnly,
         Cancel
     };
     struct Scenario final
@@ -574,6 +575,7 @@ void GuardedImageOutputPublication()
         {Race::Create, true, false, ImageCodecStatus::Conflict, "guard.new-file-rename-refuses-competing-create"},
         {Race::ClassicReplace, false, true, ImageCodecStatus::Conflict, "guard.classic-rechecks-after-release"},
         {Race::ClassicCommit, false, true, ImageCodecStatus::Ok, "guard.classic-replaces-confirmed-file"},
+        {Race::ReadOnly, false, false, ImageCodecStatus::Encode, "guard.native-readonly-refusal-does-not-try-classic"},
         {Race::Cancel, false, true, ImageCodecStatus::Cancelled, "guard.cancellation-before-classic-publish"},
     };
     static constexpr std::array<std::uint8_t, 5> prior{0x50, 0x52, 0x49, 0x4F, 0x52};
@@ -592,6 +594,7 @@ void GuardedImageOutputPublication()
         const std::wstring* sibling;
         CancelSource* cancellation;
         bool exercised = false;
+        bool visitedClassic = false;
     };
     const auto publish = [](void* context, ImageOutputPublishStage stage) noexcept
     {
@@ -599,6 +602,7 @@ void GuardedImageOutputPublication()
         const auto& path         = *state.path;
         const auto& sibling      = *state.sibling;
         const auto expectedStage = state.scenario->classic ? ImageOutputPublishStage::BeforeClassicCheck : ImageOutputPublishStage::BeforeFinalCheck;
+        state.visitedClassic = state.visitedClassic || stage == ImageOutputPublishStage::BeforeClassicCheck;
         if (stage != expectedStage)
             return;
         switch (state.scenario->race)
@@ -622,7 +626,8 @@ void GuardedImageOutputPublication()
             case Race::ClassicReplace:
                 state.exercised = WriteBytes(sibling, newer) && MoveFileExW(sibling.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
                 break;
-            case Race::ClassicCommit: state.exercised = true; break;
+            case Race::ClassicCommit:
+            case Race::ReadOnly: state.exercised = true; break;
             case Race::Cancel:
                 (void)state.cancellation->Cancel();
                 state.exercised = true;
@@ -642,8 +647,14 @@ void GuardedImageOutputPublication()
         const auto sentinelName = name + L".~00000000-0000-4000-8000-000000000001";
         const auto sentinel     = scratch.Child(sentinelName);
         ImageOutputTarget target;
+        const bool readOnly = scenario.race == Race::ReadOnly;
+        const auto restoreAttributes = wil::scope_exit([&]() noexcept
+        {
+            if (readOnly)
+                (void)SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+        });
         const bool ready = (scenario.creates || WriteBytes(path, prior)) && WriteBytes(sentinel, prior) &&
-                           SUCCEEDED(ObserveImageOutputTarget(path.c_str(), target)) && target.acceptedVersion.has_value() == ! scenario.creates;
+                           (! readOnly || SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY)) && SUCCEEDED(ObserveImageOutputTarget(path.c_str(), target)) && target.acceptedVersion.has_value() == ! scenario.creates;
         Expect(ready, "guard.accepted-version-fixture");
         if (! ready)
             continue;
@@ -661,8 +672,12 @@ void GuardedImageOutputPublication()
         }
         else if (scenario.race == Race::Delete)
             correct = correct && GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
-        else if (scenario.race == Race::Cancel)
-            correct = correct && hasBytes(path, prior);
+        else if (scenario.race == Race::Cancel || readOnly)
+        {
+            const DWORD attributes = GetFileAttributesW(path.c_str());
+            correct = correct && hasBytes(path, prior) &&
+                      (! readOnly || (! state.visitedClassic && attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) != 0));
+        }
         else
             correct = correct && hasBytes(path, newer);
         if (scenario.race == Race::Rename)

@@ -3298,6 +3298,9 @@ HRESULT Application::InitializeDocument() noexcept
     ApplyDemo();
     _session.history.MarkSaved();
     _documentPath.clear();
+    _documentIsArchive = false;
+    _documentArchiveVersion.reset();
+    _documentFolderVersion.reset();
     BindCompositionDevice();
     DocumentChanged();
     return S_OK;
