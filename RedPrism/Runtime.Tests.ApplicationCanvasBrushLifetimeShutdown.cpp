@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 
 int Application::RunStandaloneCanvasLifetimeShutdownSelfTest(HINSTANCE instance) noexcept
@@ -136,17 +137,16 @@ int Application::RunStandaloneCanvasLifetimeShutdownSelfTest(HINSTANCE instance)
         owner->_quietUi             = true;
         owner->_prompts             = scenario.phase == Phase::Presenter ? &presenter : &QuietPrompts();
         owner->_forcedDiscardAnswer = scenario.phase == Phase::DetachedSave ? Prompts::Answer::First : Prompts::Answer::Second;
-        if (scenario.phase == Phase::DetachedSave)
+        std::filesystem::path saveFixture;
+        std::optional<ProjectFolderVersion> acceptedSaveFixture;
+        const auto cleanSaveFixture = wil::scope_exit([&]() noexcept
         {
-            // Select an existing document path, then shut down before the accepted prefix acknowledges or writes.
-            // A nonexistent parent makes accidental write execution fail rather than modify any user file.
-            wchar_t temporary[MAX_PATH]{};
-            if (! GetTempPathW(MAX_PATH, temporary))
-                return 5;
-            owner->_documentPath = std::wstring(temporary) + L"RedPrism-Shutdown-NeverWrite-" + std::to_wstring(GetCurrentProcessId()) + L"/pending.prism";
-            if (GetFileAttributesW(owner->_documentPath.c_str()) != INVALID_FILE_ATTRIBUTES)
-                return 5;
-        }
+            if (! saveFixture.empty())
+            {
+                std::error_code error;
+                std::filesystem::remove_all(saveFixture, error);
+            }
+        });
         if (FAILED(owner->InitializeProcessing()) || FAILED(owner->RegisterWindowClass()) || FAILED(owner->CreateMainWindow(false)) ||
             FAILED(owner->InitializeRenderer()) || FAILED(owner->InitializeChrome()))
             return 5;
@@ -157,6 +157,23 @@ int Application::RunStandaloneCanvasLifetimeShutdownSelfTest(HINSTANCE instance)
         owner->_session.CreateDocument(32, 24, true);
         owner->_session.AddBlankLayer();
         owner->_session.history.Reset();
+        if (scenario.phase == Phase::DetachedSave)
+        {
+            // Use an actual accepted folder version, then stop before the pending close can execute its save.
+            wchar_t temporary[MAX_PATH]{};
+            if (! GetTempPathW(MAX_PATH, temporary))
+                return 5;
+            saveFixture = std::filesystem::path(temporary) / (L"RedPrism-Shutdown-" + Guid::Generate().ToString());
+            if (SaveProject(saveFixture.c_str(), owner->_session.Document().value(), owner->_session.ActiveLayerID(), false) != ProjectIoStatus::Ok)
+                return 5;
+            const auto opened = LoadProject(saveFixture.c_str());
+            if (opened.status != ProjectIoStatus::Ok || ! opened.folderVersion)
+                return 5;
+            acceptedSaveFixture           = opened.folderVersion;
+            owner->_documentPath          = saveFixture.wstring();
+            owner->_documentIsArchive     = false;
+            owner->_documentFolderVersion = acceptedSaveFixture;
+        }
         owner->_tool                  = EditorTool::Brush;
         owner->_session.brushSettings = BrushSettings{3, 1, 1, 0, 0, 1};
         owner->_viewport.zoom         = 1;
@@ -286,6 +303,8 @@ int Application::RunStandaloneCanvasLifetimeShutdownSelfTest(HINSTANCE instance)
                     state.dependent.Read().outcome == (scenario.phase == Phase::Presenter ? HostOutcome::Stale : HostOutcome::Cancelled)),
                scenario.name,
                "original-and-dependent-receipts-retire-once");
+        if (acceptedSaveFixture)
+            expect(LoadProject(saveFixture.c_str()).folderVersion == acceptedSaveFixture, scenario.name, "preflight-shutdown-preserves-accepted-folder");
         expect(state.coreAliveAtDetach && state.producerClosedAtDetach && probe.ownerCalls == 1 && probe.graphicsDetachedOnOwner,
                scenario.name,
                "admission-closed-before-graphics-detach-live-core-retained");
