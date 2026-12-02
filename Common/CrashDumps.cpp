@@ -65,19 +65,23 @@ constexpr std::size_t kCrashLeafReserve = 64; // separator, longest generated le
     const std::wstring_view supplied{input, length};
     const bool extended = supplied.starts_with(kExtendedPrefix);
     const auto path     = extended ? supplied.substr(kExtendedPrefix.size()) : supplied;
-    if (! Win32FilePath::IsDosAbsolute(path) || path.size() <= 3 || path.back() == L'\\' || Win32FilePath::HasOrdinaryParsingComponents(path) ||
-        path.substr(3).find_first_of(L":*?\"<>|") != std::wstring_view::npos || path.find(L"\\\\", 2) != std::wstring_view::npos)
+    if (! Win32FilePath::IsDosAbsolute(path) || path.size() <= 3 || path.back() == L'\\' || Win32FilePath::HasOrdinaryParsingComponents(path))
         return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
     for (std::size_t start = 3; start < path.size();)
     {
         const auto separator = Win32FilePath::FindSeparator(path, L'\\', start);
         const auto end       = separator == std::wstring_view::npos ? path.size() : separator;
         const auto component = path.substr(start, end - start);
+        if (component.empty())
+            return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
         if (component.size() > 255)
             return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+        // Keep this pre-dispatch path scalar. The CRT's wide string search can inline AVX.
         for (const wchar_t unit : component)
-            if (unit < L' ')
+        {
+            if (unit < L' ' || unit == L':' || unit == L'*' || unit == L'?' || unit == L'"' || unit == L'<' || unit == L'>' || unit == L'|')
                 return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
+        }
         start = end + 1;
     }
     const wchar_t drive[]{path[0], L':', L'\\', L'\0'};
