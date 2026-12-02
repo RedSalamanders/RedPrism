@@ -1,4 +1,4 @@
-# Read-only observation of an already launched test. No process termination or success inference from logs.
+# Read-only observation and separately authorized settlement of the exact runner-owned test child.
 Set-StrictMode -Version Latest
 
 function Read-RedPrismTerminalFailureTail {
@@ -86,4 +86,45 @@ function Wait-RedPrismTestProcess {
     }
 }
 
-Export-ModuleMember -Function Wait-RedPrismTestProcess
+function Complete-RedPrismOwnedTestProcess {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][Diagnostics.Process] $Process,
+        [Parameter(Mandatory)][string] $Executable,
+        [Parameter(Mandatory)][string] $StackPath,
+        [Parameter(Mandatory)][string] $RecordPath
+    )
+    if ($Process.HasExited) { return }
+    if (-not ('RedPrism.Tests.OwnedProcess' -as [type])) {
+        Add-Type -Path (Join-Path $PSScriptRoot 'TestProcessNative.cs')
+    }
+    $handle = $Process.SafeHandle
+    $identity = [RedPrism.Tests.OwnedProcess]::Verify($handle, [uint32]$Process.Id, $Executable)
+    $diagnostic = [ordered]@{
+        ProcessId = $Process.Id
+        Image = [IO.Path]::GetFullPath($Executable)
+        CreatedUtc = $identity
+        StackFile = [IO.Path]::GetFileName($StackPath)
+        StackCapture = 'Not attempted'
+        Settled = $false
+        ExitCode = $null
+    }
+    try {
+        try {
+            $diagnostic.StackCapture = [RedPrism.Tests.OwnedProcess]::CaptureStacks($handle, [uint32]$Process.Id, $StackPath, 5000)
+        }
+        catch { $diagnostic.StackCapture = $_.Exception.Message }
+        if (-not $Process.HasExited) {
+            try { [RedPrism.Tests.OwnedProcess]::Stop($handle) }
+            catch { if (-not $Process.HasExited) { throw } }
+        }
+        $diagnostic.Settled = $Process.WaitForExit(10000)
+        if (-not $diagnostic.Settled) { throw 'Windows did not confirm exit of the exact owned WARP child.' }
+        $diagnostic.ExitCode = $Process.ExitCode
+    }
+    finally {
+        $diagnostic | ConvertTo-Json | Set-Content -LiteralPath $RecordPath -Encoding utf8NoBOM
+    }
+}
+
+Export-ModuleMember -Function Wait-RedPrismTestProcess, Complete-RedPrismOwnedTestProcess

@@ -281,6 +281,14 @@ int Application::RunProductHardeningSelfTest() noexcept
         SelfTestFailure(L"The product-hardening self-test needs the chrome and the window.\n");
         return 5;
     }
+    const auto busy = FormatPostedNotice(IDS_STATUS_BUSY, 0);
+    if (busy != L"An operation is already in progress.")
+    {
+        SelfTestFailure(L"The posted Busy notice did not resolve to the no-argument resource.\n");
+        return 5;
+    }
+    std::puts("PASS product-hardening.posted-busy-has-no-placeholder");
+
     // Chrome geometry: the File menu's flyout anchors under its item on screen, and a floating card is chrome, not
     // canvas, while the hole beside it is canvas.
     RECT client{};

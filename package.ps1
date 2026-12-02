@@ -244,6 +244,8 @@ if ($null -ne $sdk) {
 
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\README.md') -Destination (Join-Path $stage 'README.md')
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\usage.md') -Destination (Join-Path $stage 'usage.md')
+$settingsSchema = Join-Path $repoRoot 'Specs/SettingsStore.schema.json'
+Copy-Item -LiteralPath $settingsSchema -Destination (Join-Path $stage 'SettingsStore.schema.json')
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE.txt') -Destination (Join-Path $stage 'LICENSE.txt')
 Copy-Item -LiteralPath (Join-Path $repoRoot 'THIRD-PARTY-NOTICES.md') -Destination (Join-Path $stage 'THIRD-PARTY-NOTICES.md')
 
@@ -302,7 +304,8 @@ try {
         $help = Start-Process -FilePath $extracted -ArgumentList @('--help') -WorkingDirectory $executableDirectory -WindowStyle Hidden -Wait -PassThru `
             -RedirectStandardOutput $helpLog -RedirectStandardError $helpErr -Environment @{ Path = $systemPath }
         $helpText = Get-Content -LiteralPath $helpLog -Raw -ErrorAction SilentlyContinue
-        if ($help.ExitCode -ne 0 -or $helpText -notmatch '--self-test') {
+        if ($help.ExitCode -ne 0 -or $helpText -notmatch '--capture.*--screenshot' -or
+            $helpText -notmatch '--bench' -or $helpText -match '--self-test|--crash-probe') {
             throw "The extracted RedPrism.exe --help exited with $($help.ExitCode) or did not print the catalog."
         }
         $selfErr = Join-Path $smoke 'self-test.err.log'
@@ -312,12 +315,19 @@ try {
             $selfText = Get-Content -LiteralPath $selfErr -Raw -ErrorAction SilentlyContinue
             throw "The extracted production binary did not refuse test mode (exit $($self.ExitCode)). $selfText"
         }
-        $capture = Join-Path $smoke 'portable-startup.png'
-        $captureErr = Join-Path $smoke 'portable-startup.err.log'
-        $startup = Start-Process -FilePath $extracted -ArgumentList @('--screenshot', ('"'+$capture+'"'), '--warp') -WorkingDirectory $executableDirectory -WindowStyle Hidden -Wait -PassThru `
-            -RedirectStandardError $captureErr -Environment @{ Path = $systemPath }
-        if ($startup.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $capture -PathType Leaf) -or (Get-Item -LiteralPath $capture).Length -eq 0) {
-            throw "The extracted production binary failed its hidden native startup/capture (exit $($startup.ExitCode))."
+        foreach ($switch in @('--capture', '--screenshot')) {
+            $name = $switch.TrimStart('-')
+            $capture = Join-Path $smoke "portable-startup-$name.png"
+            $captureErr = Join-Path $smoke "portable-startup-$name.err.log"
+            $startup = Start-Process -FilePath $extracted -ArgumentList @($switch, ('"'+$capture+'"'), '--warp') -WorkingDirectory $executableDirectory -WindowStyle Hidden -Wait -PassThru `
+                -RedirectStandardError $captureErr -Environment @{ Path = $systemPath }
+            if ($startup.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $capture -PathType Leaf) -or (Get-Item -LiteralPath $capture).Length -eq 0) {
+                throw "The extracted production binary failed $switch using embedded resources (exit $($startup.ExitCode))."
+            }
+        }
+        $extractedSchema = Join-Path $executableDirectory 'SettingsStore.schema.json'
+        if ((Get-FileHash -LiteralPath $settingsSchema).Hash -cne (Get-FileHash -LiteralPath $extractedSchema).Hash) {
+            throw 'The packaged settings schema differs from the canonical authoring schema.'
         }
         $extractedInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($extracted)
         if ($extractedInfo.FileVersion -ne $info.FileVersion) {
@@ -334,7 +344,7 @@ try {
         if ($versionProbe.ExitCode -ne 0 -or $versionText.Trim() -cne $extractedInfo.FileVersion) {
             throw 'The extracted RedPrism.exe --version did not report its file version.'
         }
-        Write-Host 'PASS clean-extraction smoke (help, test-mode refusal, hidden WARP capture, version command and identity)' -ForegroundColor Green
+        Write-Host 'PASS clean-extraction smoke (help, test-mode refusal, hidden WARP capture and alias, settings schema, version command and identity)' -ForegroundColor Green
         $smokeStatus = 'passed'
     }
 } finally {

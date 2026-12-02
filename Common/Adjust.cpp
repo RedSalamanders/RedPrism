@@ -1404,6 +1404,8 @@ Raster RunFilter(FilterKind kind,
                 return {};
             }
             const int filled = ContentFill(bytes.Data(), width, height, width * 4, preparedMask.Data(), preparedMask.Stride(), cancellation);
+            if (filled == -1)
+                throw std::bad_alloc{}; // The operation owner reports allocation failure rather than an empty result.
             if (filled != 1)
             {
                 if (noSource != nullptr)

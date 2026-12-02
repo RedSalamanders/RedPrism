@@ -152,7 +152,7 @@ HMODULE LoadSatelliteModule(std::wstring_view executableDirectory,
                                            nullptr)};
         FILE_ATTRIBUTE_TAG_INFO attributes{};
         if (! guard || ! GetFileInformationByHandleEx(guard.get(), FileAttributeTagInfo, &attributes, sizeof(attributes)) ||
-            (attributes.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != (directory ? FILE_ATTRIBUTE_DIRECTORY : 0))
+            (attributes.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != (directory ? static_cast<DWORD>(FILE_ATTRIBUTE_DIRECTORY) : DWORD{0}))
             return {};
         return guard;
     };

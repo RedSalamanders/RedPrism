@@ -69,6 +69,18 @@ constexpr std::size_t kCrashLeafReserve = 64; // separator, longest generated le
         Win32FilePath::HasOrdinaryParsingComponents(path) || path.substr(3).find_first_of(L":*?\"<>|") != std::wstring_view::npos ||
         path.find(L"\\\\", 2) != std::wstring_view::npos)
         return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
+    for (std::size_t start = 3; start < path.size();)
+    {
+        const auto separator = Win32FilePath::FindSeparator(path, L'\\', start);
+        const auto end = separator == std::wstring_view::npos ? path.size() : separator;
+        const auto component = path.substr(start, end - start);
+        if (component.size() > 255)
+            return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+        for (const wchar_t unit : component)
+            if (unit < L' ')
+                return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
+        start = end + 1;
+    }
     const wchar_t drive[]{path[0], L':', L'\\', L'\0'};
     if (GetDriveTypeW(drive) != DRIVE_FIXED)
         return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);

@@ -1396,82 +1396,73 @@ bool BrushStroke::AllocateTile(std::uint64_t key, bool sourceOnly)
     Tile tile;
     tile.key  = key;
     tile.rect = rect;
-    try
+    const std::size_t count = static_cast<std::size_t>(rect.width) * static_cast<std::size_t>(rect.height);
+    if (! _workerRasterEdit || _detachedFinish || _detachedSample)
+        tile.coverage.assign(count, 0);
+    if ((! _workerRasterEdit || _detachedFinish || _detachedSample) && _usesCpuPermanent)
     {
-        const std::size_t count = static_cast<std::size_t>(rect.width) * static_cast<std::size_t>(rect.height);
-        if (! _workerRasterEdit || _detachedFinish || _detachedSample)
-            tile.coverage.assign(count, 0);
-        if ((! _workerRasterEdit || _detachedFinish || _detachedSample) && _usesCpuPermanent)
-        {
-            tile.permanent.assign(count, 0.0f);
-        }
-        // The layer's pixels under the tile (a mask reveals beyond its pixels; an image is transparent there).
-        const std::uint8_t fill   = FillValue();
-        const RasterFormat format = _mask ? RasterFormat::Gray8 : RasterFormat::Bgra8888;
-        const int channels        = _mask ? 1 : 4;
-        std::vector<std::uint8_t> bytes(count * static_cast<std::size_t>(channels), fill);
-        if (_source.HasStorage() && _source.Width() == _sourceRect.width && _source.Height() == _sourceRect.height)
-        {
-            if (_workerRasterEdit)
-            {
-                if (! ReadRasterRegionForWork(_source,
-                                              {rect.x - _sourceRect.x, rect.y - _sourceRect.y, rect.width, rect.height},
-                                              bytes,
-                                              static_cast<std::size_t>(rect.width) * channels,
-                                              fill,
-                                              _workCancellation))
-                    return false;
-            }
-            else
-                _source.ReadRegion(rect.x - _sourceRect.x, rect.y - _sourceRect.y, rect.width, rect.height, bytes.data(), rect.width * channels, fill);
-        }
-        else if (_source.HasStorage())
-        {
-            // A uniform mask (or any image stretched over the layer) reads the same pixel everywhere it covers.
-            const GridRect covered = rect.Intersect(_sourceRect);
-            std::array<std::uint8_t, 4> uniform{};
-            const bool readUniform = _workerRasterEdit && _source.Width() == 1 && _source.Height() == 1;
-            if (readUniform &&
-                ! ReadRasterRegionForWork(
-                    _source, {0, 0, 1, 1}, {uniform.data(), static_cast<std::size_t>(channels)}, static_cast<std::size_t>(channels), fill, _workCancellation))
-                return false;
-            for (int y = covered.y; y < covered.y + covered.height; ++y)
-            {
-                if (_workerRasterEdit && _workCancellation.IsCancelled())
-                    return false;
-                for (int x = covered.x; x < covered.x + covered.width; ++x)
-                {
-                    const int sx = static_cast<int>((static_cast<std::int64_t>(x - _sourceRect.x) * _source.Width()) / _sourceRect.width);
-                    const int sy = static_cast<int>((static_cast<std::int64_t>(y - _sourceRect.y) * _source.Height()) / _sourceRect.height);
-                    std::uint8_t* const to =
-                        bytes.data() + (static_cast<std::size_t>(y - rect.y) * static_cast<std::size_t>(rect.width) + static_cast<std::size_t>(x - rect.x)) *
-                                           static_cast<std::size_t>(channels);
-                    if (readUniform)
-                        std::copy_n(uniform.data(), channels, to);
-                    else if (_workerRasterEdit)
-                    {
-                        if (! ReadRasterRegionForWork(
-                                _source, {sx, sy, 1, 1}, {to, static_cast<std::size_t>(channels)}, static_cast<std::size_t>(channels), fill, _workCancellation))
-                            return false;
-                    }
-                    else
-                        _source.ReadRegion(sx, sy, 1, 1, to, channels, fill);
-                }
-            }
-        }
-        tile.base  = Raster::Make(rect.width, rect.height, format, bytes.data(), bytes.size());
-        tile.image = tile.base;
-        _tiles.push_back(std::move(tile));
-        _tileBounds = _tileBounds ? _tileBounds->Union(rect) : rect;
-        RefreshTileOwnership(_tiles.back());
-        _index.emplace(key, _tiles.size() - 1);
+        tile.permanent.assign(count, 0.0f);
     }
-    catch (const std::bad_alloc&)
+    // The layer's pixels under the tile (a mask reveals beyond its pixels; an image is transparent there).
+    const std::uint8_t fill   = FillValue();
+    const RasterFormat format = _mask ? RasterFormat::Gray8 : RasterFormat::Bgra8888;
+    const int channels        = _mask ? 1 : 4;
+    std::vector<std::uint8_t> bytes(count * static_cast<std::size_t>(channels), fill);
+    if (_source.HasStorage() && _source.Width() == _sourceRect.width && _source.Height() == _sourceRect.height)
     {
         if (_workerRasterEdit)
-            throw;
-        return false;
+        {
+            if (! ReadRasterRegionForWork(_source,
+                                          {rect.x - _sourceRect.x, rect.y - _sourceRect.y, rect.width, rect.height},
+                                          bytes,
+                                          static_cast<std::size_t>(rect.width) * channels,
+                                          fill,
+                                          _workCancellation))
+                return false;
+        }
+        else
+            _source.ReadRegion(rect.x - _sourceRect.x, rect.y - _sourceRect.y, rect.width, rect.height, bytes.data(), rect.width * channels, fill);
     }
+    else if (_source.HasStorage())
+    {
+        // A uniform mask (or any image stretched over the layer) reads the same pixel everywhere it covers.
+        const GridRect covered = rect.Intersect(_sourceRect);
+        std::array<std::uint8_t, 4> uniform{};
+        const bool readUniform = _workerRasterEdit && _source.Width() == 1 && _source.Height() == 1;
+        if (readUniform &&
+            ! ReadRasterRegionForWork(
+                _source, {0, 0, 1, 1}, {uniform.data(), static_cast<std::size_t>(channels)}, static_cast<std::size_t>(channels), fill, _workCancellation))
+            return false;
+        for (int y = covered.y; y < covered.y + covered.height; ++y)
+        {
+            if (_workerRasterEdit && _workCancellation.IsCancelled())
+                return false;
+            for (int x = covered.x; x < covered.x + covered.width; ++x)
+            {
+                const int sx = static_cast<int>((static_cast<std::int64_t>(x - _sourceRect.x) * _source.Width()) / _sourceRect.width);
+                const int sy = static_cast<int>((static_cast<std::int64_t>(y - _sourceRect.y) * _source.Height()) / _sourceRect.height);
+                std::uint8_t* const to =
+                    bytes.data() + (static_cast<std::size_t>(y - rect.y) * static_cast<std::size_t>(rect.width) + static_cast<std::size_t>(x - rect.x)) *
+                                       static_cast<std::size_t>(channels);
+                if (readUniform)
+                    std::copy_n(uniform.data(), channels, to);
+                else if (_workerRasterEdit)
+                {
+                    if (! ReadRasterRegionForWork(
+                            _source, {sx, sy, 1, 1}, {to, static_cast<std::size_t>(channels)}, static_cast<std::size_t>(channels), fill, _workCancellation))
+                        return false;
+                }
+                else
+                    _source.ReadRegion(sx, sy, 1, 1, to, channels, fill);
+            }
+        }
+    }
+    tile.base  = Raster::Make(rect.width, rect.height, format, bytes.data(), bytes.size());
+    tile.image = tile.base;
+    _tiles.push_back(std::move(tile));
+    _tileBounds = _tileBounds ? _tileBounds->Union(rect) : rect;
+    RefreshTileOwnership(_tiles.back());
+    _index.emplace(key, _tiles.size() - 1);
     return true;
 }
 
@@ -2455,15 +2446,8 @@ bool BrushStroke::Heal(std::uint32_t seed)
     const std::size_t h = static_cast<std::size_t>(region.height);
     std::vector<std::uint8_t> pixels;
     std::vector<std::uint8_t> gray;
-    try
-    {
-        pixels.assign(w * h * 4u, 0);
-        gray.assign(w * h, 0);
-    }
-    catch (const std::bad_alloc&)
-    {
-        return false;
-    }
+    pixels.assign(w * h * 4u, 0);
+    gray.assign(w * h, 0);
     // The layer's original pixels within the region (transparent beyond them), never the wash.
     if (_source.HasStorage())
     {
@@ -2497,14 +2481,7 @@ bool BrushStroke::Heal(std::uint32_t seed)
         }
         const std::size_t count = static_cast<std::size_t>(tile.rect.width) * static_cast<std::size_t>(tile.rect.height) * 4u;
         std::vector<std::uint8_t> bytes;
-        try
-        {
-            bytes.assign(tile.base.Data(), tile.base.Data() + count);
-        }
-        catch (const std::bad_alloc&)
-        {
-            return false;
-        }
+        bytes.assign(tile.base.Data(), tile.base.Data() + count);
         const GridRect overlap = tile.rect.Intersect(region);
         for (int y = overlap.y; y < overlap.y + overlap.height; ++y)
         {
@@ -2605,17 +2582,7 @@ bool BrushStroke::PaintCanvas(bool withinSource, double opacity, PaintMode mode,
             }
             const std::size_t count = static_cast<std::size_t>(tile.rect.width) * static_cast<std::size_t>(tile.rect.height);
             std::vector<std::uint8_t> bytes;
-            try
-            {
-                bytes.assign(base, base + count * static_cast<std::size_t>(channels));
-            }
-            catch (const std::bad_alloc&)
-            {
-                if (_workerRasterEdit)
-                    throw;
-                _failed = true;
-                return false;
-            }
+            bytes.assign(base, base + count * static_cast<std::size_t>(channels));
             for (std::size_t index = 0; index < count; ++index)
             {
                 if (_workerRasterEdit && index % static_cast<std::size_t>(tile.rect.width) == 0 && _workCancellation.IsCancelled())
@@ -2840,14 +2807,7 @@ bool DocumentSession::BeginWarp(Vec2 point)
     const Raster image = layer->asset.has_value() ? RenderLayerPixels(layer->asset->image, DisplayedTransform(*layer), document.width, document.height)
                                                   : Raster::Make(document.width, document.height, RasterFormat::Bgra8888);
     std::shared_ptr<WarpStroke> warp;
-    try
-    {
-        warp = std::make_shared<WarpStroke>(image, smearMode, brushSettings);
-    }
-    catch (const std::bad_alloc&)
-    {
-        return false;
-    }
+    warp = std::make_shared<WarpStroke>(image, smearMode, brushSettings);
     if (! warp->IsValid())
     {
         return false;
@@ -3270,14 +3230,7 @@ Raster DocumentSession::ShapeImage(ShapeKind kind, int width, int height, std::u
     }
     const std::array<double, 4> color = StraightColor(argb, 1.0);
     std::vector<std::uint8_t> bytes;
-    try
-    {
-        bytes.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u);
-    }
-    catch (const std::bad_alloc&)
-    {
-        return {};
-    }
+    bytes.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u);
     for (int y = 0; y < height; ++y)
     {
         for (int x = 0; x < width; ++x)
@@ -3472,16 +3425,7 @@ bool BrushStroke::LiftSelection(bool* noPixels)
         return false;
     }
     std::vector<std::uint8_t> bytes;
-    try
-    {
-        bytes.assign(static_cast<std::size_t>(region.width) * static_cast<std::size_t>(region.height) * 4u, 0);
-    }
-    catch (const std::bad_alloc&)
-    {
-        if (_workerRasterEdit)
-            throw;
-        return false;
-    }
+    bytes.assign(static_cast<std::size_t>(region.width) * static_cast<std::size_t>(region.height) * 4u, 0);
     // The layer's pixels under the selection, faded by its coverage.
     if (_workerRasterEdit)
     {
@@ -3821,14 +3765,7 @@ namespace
         return {};
     }
     std::vector<std::uint8_t> bytes;
-    try
-    {
-        bytes.resize(static_cast<std::size_t>(gray.Width()) * static_cast<std::size_t>(gray.Height()) * 4u);
-    }
-    catch (const std::bad_alloc&)
-    {
-        return {};
-    }
+    bytes.resize(static_cast<std::size_t>(gray.Width()) * static_cast<std::size_t>(gray.Height()) * 4u);
     for (int y = 0; y < gray.Height(); ++y)
     {
         for (int x = 0; x < gray.Width(); ++x)
@@ -3857,14 +3794,7 @@ std::shared_ptr<BrushStroke> DocumentSession::MakeRasterEdit(const ImageLayer& l
         return nullptr;
     }
     std::shared_ptr<BrushStroke> edit;
-    try
-    {
-        edit = std::make_shared<BrushStroke>(layer, mask, settings, _document->width, _document->height, _brushEngine, kind, spotHealingMode);
-    }
-    catch (const std::bad_alloc&)
-    {
-        return nullptr;
-    }
+    edit = std::make_shared<BrushStroke>(layer, mask, settings, _document->width, _document->height, _brushEngine, kind, spotHealingMode);
     if (! edit->IsValid())
     {
         return nullptr;
@@ -4389,14 +4319,7 @@ void DocumentSession::AddMask(bool revealing)
         return;
     }
     std::vector<std::uint8_t> bytes;
-    try
-    {
-        bytes.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-    }
-    catch (const std::bad_alloc&)
-    {
-        return;
-    }
+    bytes.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
     for (int y = 0; y < height; ++y)
     {
         for (int x = 0; x < width; ++x)
@@ -4470,14 +4393,7 @@ void DocumentSession::BeginSelectionTransform()
         return;
     }
     std::shared_ptr<CanvasDocument> before;
-    try
-    {
-        before = std::make_shared<CanvasDocument>(_document.value());
-    }
-    catch (const std::bad_alloc&)
-    {
-        return;
-    }
+    before = std::make_shared<CanvasDocument>(_document.value());
     const std::optional<Guid> beforeActive = _activeLayerID;
     // Outer entry: closed by CommitTransform (merge) or CancelTransform (restore).
     BeginEdit(L"Transform Selection");
@@ -4600,14 +4516,7 @@ void DocumentSession::MergeFloating(const TransformEdit& edit, const FloatingTra
             break;
         }
         std::vector<std::uint8_t> bytes;
-        try
-        {
-            bytes.assign(static_cast<std::size_t>(extent.width) * static_cast<std::size_t>(extent.height) * 4u, 0);
-        }
-        catch (const std::bad_alloc&)
-        {
-            break;
-        }
+        bytes.assign(static_cast<std::size_t>(extent.width) * static_cast<std::size_t>(extent.height) * 4u, 0);
         source.asset->image.ReadRegion(extent.x, extent.y, extent.width, extent.height, bytes.data(), extent.width * 4, 0);
         const Affine2 documentToFloating = floatingToDocument.Inverted();
         for (int y = 0; y < extent.height; ++y)
@@ -4836,14 +4745,7 @@ std::optional<PixelClipboard> DocumentSession::RenderMergedPixels(const Raster& 
         }
     }
     std::vector<std::uint8_t> bytes;
-    try
-    {
-        bytes.resize(static_cast<std::size_t>(region->width) * static_cast<std::size_t>(region->height) * 4u);
-    }
-    catch (const std::bad_alloc&)
-    {
-        return std::nullopt;
-    }
+    bytes.resize(static_cast<std::size_t>(region->width) * static_cast<std::size_t>(region->height) * 4u);
     composite.ReadRegion(region->x, region->y, region->width, region->height, bytes.data(), region->width * 4, 0);
     if (coverage.has_value())
     {

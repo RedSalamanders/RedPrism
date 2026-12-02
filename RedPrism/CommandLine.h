@@ -544,17 +544,18 @@ struct RedPrismCommandLineScan final
     return true;
 }
 
-[[nodiscard]] inline std::wstring RedPrismFormatCommandLineHelp()
+[[nodiscard]] inline std::wstring RedPrismFormatCommandLineHelp(bool includeTestSwitches)
 {
     std::wstring text;
     text += L"RedPrism — Windows raster composition\n\n";
     text += L"Usage: RedPrism.exe [--warp]\n";
-    text += L"       RedPrism.exe --self-test [--warp]\n";
     text += L"       RedPrism.exe --capture <png> [--warp] [--dpi 96|144]\n";
     text += L"       RedPrism.exe [--isa scalar|sse2|avx2|avx512|neon]\n";
-    text += L"       RedPrism.exe --crash-probe <directory>\n";
-    text += L"       RedPrism.exe --crash-probe <directory> --crash-probe-worker\n";
-    text += L"       RedPrism.exe --crash-probe-worker --crash-probe <directory>\n";
+    if (includeTestSwitches)
+    {
+        text += L"       RedPrism.exe --self-test [--warp]\n";
+        text += L"       RedPrism.exe --crash-probe <directory> [--crash-probe-worker]\n";
+    }
     text += L"       RedPrism.exe --help\n";
     text += L"\nWithout switches RedPrism opens a titled Direct3D 11 window with DxUi chrome.\n";
     for (const wchar_t* group : kRedPrismCommandLineGroups)
@@ -564,7 +565,9 @@ struct RedPrismCommandLineScan final
         text += L"\n";
         for (const RedPrismCommandLineSwitch& entry : kRedPrismCommandLineSwitches)
         {
-            if (std::wstring_view{entry.group} != group)
+            const bool testSwitch = entry.id == RedPrismSwitch::SelfTest || entry.id == RedPrismSwitch::CrashProbe ||
+                                    entry.id == RedPrismSwitch::CrashProbeWorker;
+            if (std::wstring_view{entry.group} != group || (testSwitch && ! includeTestSwitches))
             {
                 continue;
             }

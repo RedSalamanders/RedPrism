@@ -30,13 +30,35 @@ $native=@($ast.FindAll({param($n)$n -is [Management.Automation.Language.CommandA
 if($native.Count -ne 1 -or $native[0].Extent.StartOffset -lt $runtime[0].Extent.StartOffset -or $native[0].Extent.EndOffset -gt $runtime[0].Extent.EndOffset){throw 'The hidden WARP child launches before admission.'}
 $drain=@($runtime[0].FindAll({param($n)$n -is [Management.Automation.Language.TryStatementAst] -and $null -ne $n.Finally -and $n.Finally.Extent.Text.Contains('$selfTest.Dispose()')},$true))
 if($drain.Count -ne 1){throw 'Owned runtime drain does not stay inside shared admission.'}
-foreach($alreadyExited in @($false,$true)){
-    $selfTest=[pscustomobject]@{Id=123;HasExited=$alreadyExited;waits=0;disposals=0}
-    $selfTest|Add-Member ScriptMethod WaitForExit {$this.waits++;$this.HasExited=$true}
+# Exercise the actual finally block with the settlement boundary stubbed. A failed
+# settlement must execute a timed wait inside admission before disposing the child.
+function Complete-RedPrismOwnedTestProcess {
+    param($Process, $Executable, $StackPath, $RecordPath)
+    $Process.attempts++
+    if ($settlementFails) { throw 'Synthetic settlement refusal.' }
+    $Process.HasExited = $true
+}
+$repoRoot=$root
+$evidence=@{Path = Join-Path $root '.build'}
+$executable='C:/synthetic-not-launched/RedPrism.exe'
+foreach($case in @('Exited','Settled','Refused')){
+    $settlementFails = $case -ceq 'Refused'
+    $selfTest=[pscustomobject]@{Id=123;HasExited=($case -ceq 'Exited');waits=0;disposals=0;attempts=0}
+    $selfTest|Add-Member ScriptMethod WaitForExit {
+        param([int]$milliseconds)
+        if ($milliseconds -le 0) { throw 'No unbounded wait is permitted.' }
+        $this.waits++
+        $this.HasExited=$true
+        return $true
+    }
     $selfTest|Add-Member ScriptMethod Dispose {$this.disposals++}
     $body=$drain[0].Finally.Extent.Text
     . ([scriptblock]::Create($body.Substring(1,$body.Length-2)))
-    if($selfTest.waits -ne $(if($alreadyExited){0}else{1}) -or $selfTest.disposals -ne 1){throw 'A failed owned runtime released admission before drain or leaked its process handle.'}
+    if($selfTest.waits -ne $(if($case -eq 'Exited'){0}else{1}) -or
+       $selfTest.attempts -ne $(if($case -eq 'Exited'){0}else{1}) -or
+       -not $selfTest.HasExited -or $selfTest.disposals -ne 1){
+        throw 'A failed owned runtime released admission before exact exit or leaked its handle.'
+    }
 }
 Write-Host 'PASS actual clipboard suite admission and owned-drain paths; background suite lifecycles unchanged.'
 $global:LASTEXITCODE=0
