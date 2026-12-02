@@ -19,6 +19,10 @@ Where the ZIP, its .sha256 and the staging folder go. Default: .build\packages (
 Overrides the Git commit count that build.ps1 stamps as the third version field.
 .PARAMETER DxUiSdkInputDescriptor
 Reopens the exact production SDK before copying its verified notice payload.
+.PARAMETER CiSmokeResultPath
+Unique hosted result path beneath .build/logs/package-smoke. Records the clean-extraction outcome and ZIP digest.
+.PARAMETER CiEngineRoot
+Exact engine checkout for the hosted result writer. Defaults to .ci-engine.
 #>
 #Requires -Version 7.4
 [CmdletBinding()]
@@ -34,7 +38,9 @@ param(
 
     [ValidateRange(0, 65535)]
     [int] $BuildNumber = 0,
-    [string] $DxUiSdkInputDescriptor = ''
+    [string] $DxUiSdkInputDescriptor = '',
+    [string] $CiSmokeResultPath = '',
+    [string] $CiEngineRoot = (Join-Path $PSScriptRoot '.ci-engine')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -270,59 +276,72 @@ $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvar
 [IO.File]::WriteAllText("$zipPath.sha256", "$hash *$packageName.zip`n")
 
 # ── Clean-extraction smoke ───────────────────────────────────────────────────
-$canRun = $Platform -eq 'x64' -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64'
-if ($SkipSmoke) {
-    Write-Host 'Smoke skipped (-SkipSmoke).' -ForegroundColor Yellow
-} elseif (-not $canRun) {
-    Write-Host "Smoke skipped: this host cannot run $Platform." -ForegroundColor Yellow
-} else {
-    Write-Host 'Clean-extraction smoke...' -ForegroundColor Cyan
-    $smoke = Join-Path $OutputDirectory ("smoke-" + [guid]::NewGuid().ToString('N'))
-    Expand-Archive -LiteralPath $zipPath -DestinationPath $smoke
-    $extracted = Join-Path $smoke "$packageName\RedPrism.exe"
-    if (-not (Test-Path -LiteralPath $extracted)) {
-        throw "The ZIP did not extract to $packageName\RedPrism.exe."
+if ($CiSmokeResultPath) { Import-Module (Join-Path $CiEngineRoot 'Tools/Modules/Ci.PackageSmoke.psm1') }
+$smokeStatus = 'failed'
+try {
+    $canRun = $Platform -eq 'x64' -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64'
+    if ($SkipSmoke) {
+        $smokeStatus = 'skipped'
+        Write-Host 'Smoke skipped (-SkipSmoke).' -ForegroundColor Yellow
+    } elseif (-not $canRun) {
+        $smokeStatus = 'skipped'
+        Write-Host "Smoke skipped: this host cannot run $Platform." -ForegroundColor Yellow
+    } else {
+        Write-Host 'Clean-extraction smoke...' -ForegroundColor Cyan
+        $smoke = Join-Path $OutputDirectory ("smoke-" + [guid]::NewGuid().ToString('N'))
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $smoke
+        $extracted = Join-Path $smoke "$packageName\RedPrism.exe"
+        if (-not (Test-Path -LiteralPath $extracted)) {
+            throw "The ZIP did not extract to $packageName\RedPrism.exe."
+        }
+        $executableDirectory = Split-Path -Parent $extracted
+        # Only what Windows itself provides is on the path, so a DLL the package forgot cannot be found elsewhere.
+        $systemPath = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\Wbem"
+        $helpLog = Join-Path $smoke 'help.log'
+        $helpErr = Join-Path $smoke 'help.err.log'
+        $help = Start-Process -FilePath $extracted -ArgumentList @('--help') -WorkingDirectory $executableDirectory -WindowStyle Hidden -Wait -PassThru `
+            -RedirectStandardOutput $helpLog -RedirectStandardError $helpErr -Environment @{ Path = $systemPath }
+        $helpText = Get-Content -LiteralPath $helpLog -Raw -ErrorAction SilentlyContinue
+        if ($help.ExitCode -ne 0 -or $helpText -notmatch '--self-test') {
+            throw "The extracted RedPrism.exe --help exited with $($help.ExitCode) or did not print the catalog."
+        }
+        $selfErr = Join-Path $smoke 'self-test.err.log'
+        $self = Start-Process -FilePath $extracted -ArgumentList @('--self-test', '--warp') -WorkingDirectory $executableDirectory -WindowStyle Hidden -Wait -PassThru `
+            -RedirectStandardError $selfErr -Environment @{ Path = $systemPath }
+        if ($self.ExitCode -ne 2) {
+            $selfText = Get-Content -LiteralPath $selfErr -Raw -ErrorAction SilentlyContinue
+            throw "The extracted production binary did not refuse test mode (exit $($self.ExitCode)). $selfText"
+        }
+        $capture = Join-Path $smoke 'portable-startup.png'
+        $captureErr = Join-Path $smoke 'portable-startup.err.log'
+        $startup = Start-Process -FilePath $extracted -ArgumentList @('--screenshot', ('"'+$capture+'"'), '--warp') -WorkingDirectory $executableDirectory -WindowStyle Hidden -Wait -PassThru `
+            -RedirectStandardError $captureErr -Environment @{ Path = $systemPath }
+        if ($startup.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $capture -PathType Leaf) -or (Get-Item -LiteralPath $capture).Length -eq 0) {
+            throw "The extracted production binary failed its hidden native startup/capture (exit $($startup.ExitCode))."
+        }
+        $extractedInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($extracted)
+        if ($extractedInfo.FileVersion -ne $info.FileVersion) {
+            throw 'The extracted executable does not carry the packaged version.'
+        }
+        $versionLog = Join-Path $smoke 'version.log'
+        $versionErr = Join-Path $smoke 'version.err.log'
+        $versionProbe = Start-Process -FilePath $extracted -ArgumentList @('--version') -WindowStyle Hidden -PassThru `
+            -WorkingDirectory $executableDirectory -RedirectStandardOutput $versionLog -RedirectStandardError $versionErr -Environment @{ Path = $systemPath }
+        if (-not $versionProbe.WaitForExit(30000)) {
+            throw "The extracted RedPrism.exe --version did not exit within 30 seconds. Logs: $versionLog, $versionErr"
+        }
+        $versionText = [string](Get-Content -LiteralPath $versionLog -Raw -ErrorAction SilentlyContinue)
+        if ($versionProbe.ExitCode -ne 0 -or $versionText.Trim() -cne $extractedInfo.FileVersion) {
+            throw 'The extracted RedPrism.exe --version did not report its file version.'
+        }
+        Write-Host 'PASS clean-extraction smoke (help, test-mode refusal, hidden WARP capture, version command and identity)' -ForegroundColor Green
+        $smokeStatus = 'passed'
     }
-    # Only what Windows itself provides is on the path, so a DLL the package forgot cannot be found elsewhere.
-    $systemPath = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\Wbem"
-    $helpLog = Join-Path $smoke 'help.log'
-    $helpErr = Join-Path $smoke 'help.err.log'
-    $help = Start-Process -FilePath $extracted -ArgumentList @('--help') -WindowStyle Hidden -Wait -PassThru `
-        -RedirectStandardOutput $helpLog -RedirectStandardError $helpErr -Environment @{ Path = $systemPath }
-    $helpText = Get-Content -LiteralPath $helpLog -Raw -ErrorAction SilentlyContinue
-    if ($help.ExitCode -ne 0 -or $helpText -notmatch '--self-test') {
-        throw "The extracted RedPrism.exe --help exited with $($help.ExitCode) or did not print the catalog."
+} finally {
+    if ($CiSmokeResultPath) {
+        Write-CiPackageSmokeResult -Root $repoRoot -Path $CiSmokeResultPath -Platform $Platform -Status $smokeStatus `
+            -RunnableArchive $zipPath -RunnableSha256 $hash
     }
-    $selfErr = Join-Path $smoke 'self-test.err.log'
-    $self = Start-Process -FilePath $extracted -ArgumentList @('--self-test', '--warp') -WindowStyle Hidden -Wait -PassThru `
-        -RedirectStandardError $selfErr -Environment @{ Path = $systemPath }
-    if ($self.ExitCode -ne 2) {
-        $selfText = Get-Content -LiteralPath $selfErr -Raw -ErrorAction SilentlyContinue
-        throw "The extracted production binary did not refuse test mode (exit $($self.ExitCode)). $selfText"
-    }
-    $capture = Join-Path $smoke 'portable-startup.png'
-    $captureErr = Join-Path $smoke 'portable-startup.err.log'
-    $startup = Start-Process -FilePath $extracted -ArgumentList @('--screenshot', ('"'+$capture+'"'), '--warp') -WindowStyle Hidden -Wait -PassThru `
-        -RedirectStandardError $captureErr -Environment @{ Path = $systemPath }
-    if ($startup.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $capture -PathType Leaf) -or (Get-Item -LiteralPath $capture).Length -eq 0) {
-        throw "The extracted production binary failed its hidden native startup/capture (exit $($startup.ExitCode))."
-    }
-    $extractedInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($extracted)
-    if ($extractedInfo.FileVersion -ne $info.FileVersion) {
-        throw 'The extracted executable does not carry the packaged version.'
-    }
-    $versionLog = Join-Path $smoke 'version.log'
-    $versionErr = Join-Path $smoke 'version.err.log'
-    $versionProbe = Start-Process -FilePath $extracted -ArgumentList @('--version') -WindowStyle Hidden -PassThru `
-        -WorkingDirectory $smoke -RedirectStandardOutput $versionLog -RedirectStandardError $versionErr -Environment @{ Path = $systemPath }
-    if (-not $versionProbe.WaitForExit(30000)) {
-        throw "The extracted RedPrism.exe --version did not exit within 30 seconds. Logs: $versionLog, $versionErr"
-    }
-    $versionText = [string](Get-Content -LiteralPath $versionLog -Raw -ErrorAction SilentlyContinue)
-    if ($versionProbe.ExitCode -ne 0 -or $versionText.Trim() -cne $extractedInfo.FileVersion) {
-        throw 'The extracted RedPrism.exe --version did not report its file version.'
-    }
-    Write-Host 'PASS clean-extraction smoke (help, test-mode refusal, hidden WARP capture, version command and identity)' -ForegroundColor Green
 }
 
 # ── Summary ──────────────────────────────────────────────────────────────────
