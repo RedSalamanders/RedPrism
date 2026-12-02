@@ -33,6 +33,9 @@ inline constexpr std::size_t kKeepNewest   = 10;   // post-adoption dumps kept b
 // Deletes post-adoption reports beyond the newest `keep` and returns the number removed.
 std::size_t PruneDumps(const std::wstring& directory, std::size_t keep);
 
+// Validates the local directory and reserves space for the generated report and marker names.
+[[nodiscard]] HRESULT ValidateCrashDirectory(const wchar_t* directory) noexcept;
+
 // Installs the process-wide handlers: an unhandled exception, an invalid CRT parameter, a pure virtual call,
 // std::terminate and abort each write a dump into `directory`, record it as pending and end the process with the
 // exception code (0xE0000001 terminate, 0xE0000002 invalid parameter, 0xE0000003 pure call, 0xE0000004 abort).

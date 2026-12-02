@@ -2,6 +2,7 @@
 
 #include "SettingsStore.h"
 #include "Utf8.h"
+#include "Win32FilePath.h"
 
 #include <algorithm>
 #include <atomic>
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <iterator>
 #include <new>
 #include <string_view>
 #include <vector>
@@ -50,17 +52,46 @@ bool g_workerProbe = false; // installed before any worker is created
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == FILE_ATTRIBUTE_DIRECTORY;
 }
 
+constexpr std::wstring_view kExtendedPrefix{L"\\\\?\\"};
+constexpr std::size_t kCrashLeafReserve = 64; // separator, longest generated leaf and terminator
+
+[[nodiscard]] HRESULT PrepareCrashDirectory(const wchar_t* input, wchar_t (&output)[kPathCapacity]) noexcept
+{
+    const std::size_t length = wcsnlen_s(input, kPathCapacity);
+    if (length == kPathCapacity)
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    if (length == 0)
+        return E_INVALIDARG;
+    const std::wstring_view supplied{input, length};
+    const bool extended = supplied.starts_with(kExtendedPrefix);
+    const auto path     = extended ? supplied.substr(kExtendedPrefix.size()) : supplied;
+    if (! Win32FilePath::IsDosAbsolute(path) || path.size() <= 3 || path.back() == L'\\' ||
+        Win32FilePath::HasOrdinaryParsingComponents(path) || path.substr(3).find_first_of(L":*?\"<>|") != std::wstring_view::npos ||
+        path.find(L"\\\\", 2) != std::wstring_view::npos)
+        return HRESULT_FROM_WIN32(ERROR_BAD_PATHNAME);
+    const wchar_t drive[]{path[0], L':', L'\\', L'\0'};
+    if (GetDriveTypeW(drive) != DRIVE_FIXED)
+        return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+
+    const bool usePrefix = extended || path.size() + kCrashLeafReserve >= MAX_PATH;
+    const std::size_t prefixLength = usePrefix ? kExtendedPrefix.size() : 0;
+    if (path.size() + prefixLength + kCrashLeafReserve > kPathCapacity)
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    if (usePrefix)
+        std::copy(kExtendedPrefix.begin(), kExtendedPrefix.end(), output);
+    std::copy(path.begin(), path.end(), output + prefixLength);
+    output[path.size() + prefixLength] = L'\0';
+    return S_OK;
+}
+
 // Creates every missing component of the crash directory using a stack copy of the path.
 [[nodiscard]] bool CreateDirectoryTree(const wchar_t* directory) noexcept
 {
-    const std::size_t length = wcsnlen_s(directory, kPathCapacity);
-    if (length < 3 || length >= kPathCapacity || directory[1] != L':' || directory[2] != L'\\')
-    {
-        return false;
-    }
+    const std::wstring_view normalized{directory};
+    const auto rootLength = normalized.starts_with(kExtendedPrefix) ? kExtendedPrefix.size() + 3 : 3;
     wchar_t path[kPathCapacity]{};
-    std::copy_n(directory, length, path);
-    for (wchar_t* cursor = path + 3; *cursor; ++cursor) // past the "C:\" drive root
+    std::copy(normalized.begin(), normalized.end(), path);
+    for (wchar_t* cursor = path + rootLength; *cursor; ++cursor)
     {
         if (*cursor == L'\\' || *cursor == L'/')
         {
@@ -234,10 +265,13 @@ std::wstring HarnessDirectory(const wchar_t* requested)
     return artifacts + L"\\" + run;
 }
 
-// WriteMiniDump and RecordPending are the crash path: fixed buffers, CreateFileW, a raw HANDLE closed by hand
-// rather than a WIL wrapper. A heap corruption is the case they exist for (crash-handling skill), so they add
-// nothing beyond the Win32 calls themselves; TakePending and PruneDumps below run on an ordinary start only and
-// use the usual RAII.
+HRESULT ValidateCrashDirectory(const wchar_t* directory) noexcept
+{
+    wchar_t prepared[kPathCapacity]{};
+    return PrepareCrashDirectory(directory, prepared);
+}
+
+// The crash-time writer and marker use fixed buffers and allocation-free Win32 ownership.
 bool WriteMiniDump(const wchar_t* directory, _EXCEPTION_POINTERS* exception, wchar_t* pathOut, std::size_t pathCapacity) noexcept
 {
     if (pathOut == nullptr || pathCapacity == 0)
@@ -245,23 +279,22 @@ bool WriteMiniDump(const wchar_t* directory, _EXCEPTION_POINTERS* exception, wch
         return false;
     }
     pathOut[0] = 0;
-    if (directory == nullptr || *directory == 0 || ! CreateDirectoryTree(directory))
-    {
+    wchar_t prepared[kPathCapacity]{};
+    if (FAILED(PrepareCrashDirectory(directory, prepared)) || pathCapacity < wcsnlen_s(prepared, kPathCapacity) + kCrashLeafReserve ||
+        ! CreateDirectoryTree(prepared))
         return false;
-    }
     FILETIME time{};
     GetSystemTimePreciseAsFileTime(&time);
     const auto timestamp = (static_cast<unsigned long long>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
-    if (swprintf_s(pathOut, pathCapacity, L"%s\\RedPrism-report-%020llu-%010lu.dmp", directory, timestamp, static_cast<unsigned long>(GetCurrentProcessId())) <=
+    if (swprintf_s(pathOut, pathCapacity, L"%s\\RedPrism-report-%020llu-%010lu.dmp", prepared, timestamp, static_cast<unsigned long>(GetCurrentProcessId())) <=
         0)
     {
         pathOut[0] = 0;
         return false;
     }
-    const HANDLE file = CreateFileW(pathOut, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
+    wil::unique_hfile file{CreateFileW(pathOut, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (! file)
     {
-        pathOut[0] = 0;
         pathOut[0] = 0;
         return false;
     }
@@ -271,9 +304,9 @@ bool WriteMiniDump(const wchar_t* directory, _EXCEPTION_POINTERS* exception, wch
     information.ClientPointers    = FALSE;
     const bool written =
         MiniDumpWriteDump(
-            GetCurrentProcess(), GetCurrentProcessId(), file, static_cast<MINIDUMP_TYPE>(kDumpType), exception ? &information : nullptr, nullptr, nullptr) &&
-        FlushFileBuffers(file);
-    (void)CloseHandle(file);
+            GetCurrentProcess(), GetCurrentProcessId(), file.get(), static_cast<MINIDUMP_TYPE>(kDumpType), exception ? &information : nullptr, nullptr, nullptr) &&
+        FlushFileBuffers(file.get());
+    file.reset();
     if (! written)
     {
         (void)DeleteFileW(pathOut);
@@ -285,14 +318,13 @@ bool WriteMiniDump(const wchar_t* directory, _EXCEPTION_POINTERS* exception, wch
 
 bool RecordPending(const wchar_t* directory, const wchar_t* dumpPath) noexcept
 {
-    if (directory == nullptr || dumpPath == nullptr || *dumpPath == 0)
-    {
+    wchar_t prepared[kPathCapacity]{};
+    if (dumpPath == nullptr || *dumpPath == 0 || FAILED(PrepareCrashDirectory(directory, prepared)))
         return false;
-    }
     wchar_t marker[kPathCapacity];
     wchar_t temporary[kPathCapacity];
-    if (! JoinPath(directory, kPendingName, marker, kPathCapacity) ||
-        swprintf_s(temporary, kPathCapacity, L"%s\\pending-%lu-%llu.tmp", directory, GetCurrentProcessId(), GetTickCount64()) <= 0)
+    if (! JoinPath(prepared, kPendingName, marker, kPathCapacity) ||
+        swprintf_s(temporary, kPathCapacity, L"%s\\pending-%lu-%llu.tmp", prepared, GetCurrentProcessId(), GetTickCount64()) <= 0)
     {
         return false;
     }
@@ -303,15 +335,15 @@ bool RecordPending(const wchar_t* directory, const wchar_t* dumpPath) noexcept
         return false;
     }
     utf8[bytes - 1]   = '\n';
-    const HANDLE file = CreateFileW(temporary, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
+    wil::unique_hfile file{CreateFileW(temporary, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (! file)
     {
         return false;
     }
     DWORD writtenBytes = 0;
     const bool ok =
-        WriteFile(file, utf8, static_cast<DWORD>(bytes), &writtenBytes, nullptr) && writtenBytes == static_cast<DWORD>(bytes) && FlushFileBuffers(file);
-    (void)CloseHandle(file);
+        WriteFile(file.get(), utf8, static_cast<DWORD>(bytes), &writtenBytes, nullptr) && writtenBytes == static_cast<DWORD>(bytes) && FlushFileBuffers(file.get());
+    file.reset();
     if (! ok || ! MoveFileExW(temporary, marker, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
     {
         (void)DeleteFileW(temporary);
@@ -320,8 +352,10 @@ bool RecordPending(const wchar_t* directory, const wchar_t* dumpPath) noexcept
     return true;
 }
 
-std::optional<std::wstring> TakePending(const std::wstring& directory)
+std::optional<std::wstring> TakePending(const std::wstring& requested)
 {
+    wchar_t prepared[kPathCapacity]{};
+    const std::wstring directory = SUCCEEDED(PrepareCrashDirectory(requested.c_str(), prepared)) ? prepared : L"";
     if (directory.empty() || ! IsPlainDirectory(directory.c_str()))
     {
         return std::nullopt;
@@ -376,8 +410,10 @@ std::optional<std::wstring> TakePending(const std::wstring& directory)
     return path;
 }
 
-std::size_t PruneDumps(const std::wstring& directory, std::size_t keep)
+std::size_t PruneDumps(const std::wstring& requested, std::size_t keep)
 {
+    wchar_t prepared[kPathCapacity]{};
+    const std::wstring directory = SUCCEEDED(PrepareCrashDirectory(requested.c_str(), prepared)) ? prepared : L"";
     if (directory.empty() || ! IsPlainDirectory(directory.c_str()))
     {
         return 0;
@@ -419,6 +455,13 @@ HRESULT InstallCrashHandler(const wchar_t* directory, bool workerProbe) noexcept
     {
         return HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED);
     }
+    wchar_t prepared[kPathCapacity]{};
+    if (directory && *directory)
+    {
+        const HRESULT valid = PrepareCrashDirectory(directory, prepared);
+        if (FAILED(valid))
+            return valid;
+    }
     g_dumpFinished.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     if (! g_dumpFinished)
     {
@@ -433,10 +476,7 @@ HRESULT InstallCrashHandler(const wchar_t* directory, bool workerProbe) noexcept
         }
     }
     g_workerProbe = workerProbe;
-    if (directory == nullptr || wcscpy_s(g_directory, directory) != 0)
-    {
-        g_directory[0] = 0;
-    }
+    std::copy(std::begin(prepared), std::end(prepared), std::begin(g_directory));
     (void)SetUnhandledExceptionFilter(UnhandledFilter);
     (void)_set_invalid_parameter_handler(OnInvalidParameter);
     (void)_set_purecall_handler(OnPureCall);

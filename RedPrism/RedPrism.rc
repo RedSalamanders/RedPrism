@@ -549,7 +549,7 @@ BEGIN
     IDS_UNIT_CENTIMETERS            "cm"
     IDS_A11Y_PALETTE_NAME           "{0}, {1}"
     IDS_STATUS_QUEUED_STALE         "Queued action cancelled because the document changed"
-    IDS_STATUS_BUSY                 "{0}…"
+    IDS_STATUS_BUSY                 "An operation is already in progress."
     IDS_A11Y_JOB_PROGRESS           "Image processing progress"
     IDS_SHUTDOWN_UNSAVED            "{0} has unsaved changes."
     IDS_SHUTDOWN_SAVING             "RedPrism is saving {0}."

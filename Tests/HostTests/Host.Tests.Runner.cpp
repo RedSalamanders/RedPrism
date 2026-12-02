@@ -1696,7 +1696,7 @@ void TestLocalization()
                Localization::SatelliteCandidates(L"C:\\App", L"", {L"en-GB", L"fr-FR"}) == britishFirst &&
                Localization::SatelliteCandidates(L"C:\\App", L"de", {L"en-US", L"fr-FR"}).size() == 6,
            "locale.english-ends-the-candidates");
-    Expect(Localization::LoadSatelliteModule({L"C:\\App\\Lang\\RedPrism-zz.dll"}) == nullptr, "locale.missing-satellite");
+    Expect(Localization::LoadSatelliteModule(L"C:\\App", L"zz", {}) == nullptr, "locale.missing-satellite");
     Expect(! Localization::SystemUiLanguages().empty() && ! Localization::ExecutableDirectory().empty(), "locale.system-languages");
     std::wstring path(MAX_PATH, L'\0');
     path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));

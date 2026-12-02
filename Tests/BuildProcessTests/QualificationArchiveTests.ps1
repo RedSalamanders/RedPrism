@@ -1,22 +1,59 @@
-<# .SYNOPSIS
-Exercises archive storage through real filesystem objects. Fixtures and failures are retained; no application runs.
+<#
+.SYNOPSIS
+Exercises archive storage through real filesystem objects and retains fixtures and receipts.
+.PARAMETER FixtureRoot
+New child of this checkout's generated-output directory or an existing marked RedPrism.Perf root.
+The default uses the shared tooling output area under .build.
 #>
 [CmdletBinding()]
-param([string] $FixtureRoot = (Join-Path ([IO.Path]::GetTempPath()) ('RedPrism-archive-tests-' + [guid]::NewGuid().ToString('N'))))
+param([string] $FixtureRoot)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 Import-Module (Join-Path $repo 'Build\QualificationArchive.psm1') -Force
-$root = [IO.Path]::GetFullPath($FixtureRoot)
+Import-Module (Join-Path $repo '.ci-engine/Tools/Modules/Ci.Policy.psm1')
+$outputRoot = Join-Path $repo '.build'
+if (-not $FixtureRoot) {
+    $FixtureRoot = Join-Path $outputRoot ('BuildProcessTests/QualificationArchive-' + [guid]::NewGuid().ToString('N'))
+}
+if (-not [IO.Path]::IsPathFullyQualified($FixtureRoot)) { throw 'FixtureRoot must be an absolute local path.' }
+$root = [IO.Path]::GetFullPath($FixtureRoot).TrimEnd('\')
+$drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
+if ($drive.DriveType -ne [IO.DriveType]::Fixed) { throw 'FixtureRoot must be on a fixed local drive.' }
+$fileSystem = $drive.DriveFormat
+$usesHardlinks = $fileSystem -ceq 'NTFS'
+if (-not $usesHardlinks -and $fileSystem -cne 'ReFS') { throw "Unsupported archive fixture filesystem: $fileSystem." }
+if ($root.StartsWith($outputRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    $null = Assert-CiContainedPath -Root $repo -Path $root
+}
+else {
+    $perf = Join-Path $drive.RootDirectory.FullName 'RedPrism.Perf'
+    $null = Assert-CiContainedPath -Root $perf -Path $root
+    $marker = Assert-CiContainedPath -Root $perf -Path (Join-Path $perf '.redprism-perf-owner')
+    $expectedMarker = [Convert]::ToHexString([Text.Encoding]::ASCII.GetBytes(('RedPrism performance root owner v1' + [char]10)))
+    if (-not [IO.File]::Exists($marker) -or [Convert]::ToHexString([IO.File]::ReadAllBytes($marker)) -cne $expectedMarker) {
+        throw 'An external FixtureRoot requires an existing marked RedPrism.Perf root.'
+    }
+}
 if (Test-Path -LiteralPath $root) { throw 'Fixture root must be new.' }
-if ([IO.Path]::GetDirectoryName($root).Length -le 3) { throw 'Drive-root fixture directories are forbidden.' }
 $null = [IO.Directory]::CreateDirectory($root)
 $inputRoot = Join-Path $root 'inputs'
 $archiveRoot = Join-Path $root 'archives'
 $null = [IO.Directory]::CreateDirectory($inputRoot)
 $null = [IO.Directory]::CreateDirectory($archiveRoot)
 $passes = [Collections.Generic.List[string]]::new()
-function Check([string] $Name, [scriptblock] $Body) { & $Body; $passes.Add($Name); Write-Host "PASS archive.$Name" }
+$notApplicable = [Collections.Generic.List[string]]::new()
+Write-Host "Archive fixture filesystem $fileSystem. Root $root"
+function Check([string] $Name, [scriptblock] $Body, [switch] $RequiresHardlinks) {
+    if ($RequiresHardlinks -and -not $usesHardlinks) {
+        $notApplicable.Add($Name)
+        Write-Host "N/A archive.$Name ($fileSystem uses verified independent copies)"
+        return
+    }
+    & $Body
+    $passes.Add($Name)
+    Write-Host "PASS archive.$Name"
+}
 function Need([bool] $Condition, [string] $Message) { if (-not $Condition) { throw $Message } }
 function Refuses([scriptblock] $Body) { $refused = $false; try { & $Body | Out-Null } catch { $refused = $true }; Need $refused 'Expected a refusal.' }
 function Hash([string] $Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
@@ -44,11 +81,38 @@ try {
     $second = & (Join-Path $repo 'archive-qualification.ps1') @invoke -ArchiveName run-two
     $one = @(Get-Content (Join-Path $first.Archive 'source-manifest.json') -Raw | ConvertFrom-Json)
     $two = @(Get-Content (Join-Path $second.Archive 'source-manifest.json') -Raw | ConvertFrom-Json)
-    Check 'two-runs-share-without-payload-copy' {
-        Need ($first.SharedCreated -eq 2 -and $second.SharedReused -eq 2) 'Expected source and binary reuse.'
-        Need ($one[0].ArchivedId -ceq $two[0].ArchivedId -and $one[0].ArchivedId -cne $one[0].OriginalId) 'Input must remain independent of archive objects.'
-        Need ((Hash $two[0].ArchivedPath) -ceq $sourceHash) 'Reused bytes differ.'
+    Check 'two-runs-preserve-payloads-on-selected-filesystem' {
+        $firstBinary = @(Get-Content (Join-Path $first.Archive 'evidence-manifest.json') -Raw | ConvertFrom-Json) | Where-Object Path -EQ $binary
+        $secondBinary = @(Get-Content (Join-Path $second.Archive 'evidence-manifest.json') -Raw | ConvertFrom-Json) | Where-Object Path -EQ $binary
+        if ($usesHardlinks) {
+            Need ($first.SharedCreated -eq 2 -and $second.SharedReused -eq 2) 'Expected source and binary reuse.'
+        }
+        else {
+            Need ($first.SharedCreated -eq 0 -and $second.SharedReused -eq 0) 'ReFS must not publish shared payloads.'
+            Need (-not (Test-Path -LiteralPath (Join-Path $archiveRoot '.payloads'))) 'ReFS created a shared object directory.'
+        }
+        foreach ($attempts in @(@($one[0], $two[0]), @($firstBinary, $secondBinary))) {
+            $initial, $repeat = $attempts
+            Need ($initial.ArchivedId -cne $initial.OriginalId -and $repeat.ArchivedId -cne $repeat.OriginalId) 'Original cannot share an archive identity.'
+            Need ($initial.OriginalId -ceq $repeat.OriginalId -and $initial.WrittenFileTime -eq $repeat.WrittenFileTime) 'Input identity or write time changed.'
+            if ($usesHardlinks) {
+                Need ($initial.Storage -ceq 'NewObject' -and $repeat.Storage -ceq 'Reused' -and $initial.ArchivedId -ceq $repeat.ArchivedId) 'NTFS payload identity was not reused.'
+            }
+            else {
+                Need ($initial.Storage -ceq 'Independent' -and $repeat.Storage -ceq 'Independent' -and
+                    $initial.ArchivedId -cne $repeat.ArchivedId -and -not $initial.ObjectPath -and -not $repeat.ObjectPath) 'ReFS archive identities must be independent.'
+            }
+            foreach ($entry in $attempts) {
+                $archived = Get-Item -LiteralPath $entry.ArchivedPath
+                $original = Get-Item -LiteralPath $entry.Path
+                Need ((Hash $archived.FullName) -ceq $entry.Hash -and (Hash $original.FullName) -ceq $entry.Hash) 'Source or archived bytes differ.'
+                Need ($archived.Length -eq $entry.Length -and $archived.IsReadOnly -and -not $original.IsReadOnly -and
+                    $archived.LastWriteTimeUtc.ToFileTimeUtc() -eq $entry.WrittenFileTime -and $original.LastWriteTimeUtc -eq $archived.LastWriteTimeUtc) 'Archive or original metadata differs.'
+                Need ((Get-Acl -LiteralPath $archived.FullName).Sddl -ceq (Get-Acl -LiteralPath $original.FullName).Sddl) 'Source and archive security differ.'
+            }
+        }
     }
+    $newPayloadStorage = if ($usesHardlinks) { 'NewObject' } else { 'Independent' }
     Check 'independent-run-evidence-and-failure-status' {
         $a = @(Get-Content (Join-Path $first.Archive 'evidence-manifest.json') -Raw | ConvertFrom-Json) | Where-Object Path -EQ $log
         $b = @(Get-Content (Join-Path $second.Archive 'evidence-manifest.json') -Raw | ConvertFrom-Json) | Where-Object Path -EQ $log
@@ -100,14 +164,14 @@ try {
         Check 'different-content-length-and-time' {
             $changed = NewInput 'changed.cpp' ('different' * 120000)
             $a = $store.Archive($changed, (Join-Path $archiveRoot 'changed\x.cpp'), (Hash $changed), (Get-Item $changed).Length, $true)
-            Need ($a.Storage -eq 'NewObject' -and $a.ArchivedId -cne $one[0].ArchivedId) 'Different content shared.'
+            Need ($a.Storage -eq $newPayloadStorage -and $a.ArchivedId -cne $one[0].ArchivedId) 'Different content shared.'
             $sameSize = NewInput 'same-size.cpp' ('changed-' * 150000)
             $same = $store.Archive($sameSize, (Join-Path $archiveRoot 'same-size\x.cpp'), (Hash $sameSize), (Get-Item $sameSize).Length, $true)
             Need ($same.Length -eq $one[0].Length -and $same.ArchivedId -cne $one[0].ArchivedId) 'Same-size different bytes shared.'
             Refuses { $store.Archive($changed, (Join-Path $archiveRoot 'bad-length\x'), (Hash $changed), 1, $true) }
             [IO.File]::SetLastWriteTimeUtc($source, [datetime]'2026-10-02T10:00:00Z')
             $b = $store.Archive($source, (Join-Path $archiveRoot 'mtime\x.cpp'), $sourceHash, (Get-Item $source).Length, $true)
-            Need ($b.Storage -eq 'NewObject' -and $b.ArchivedId -cne $one[0].ArchivedId) 'Different last-write time shared.'
+            Need ($b.Storage -eq $newPayloadStorage -and $b.ArchivedId -cne $one[0].ArchivedId) 'Different last-write time shared.'
             [IO.File]::SetLastWriteTimeUtc($source, [datetime]'2026-10-01T10:00:00Z')
         }
         Check 'alternate-stream-and-locked-input' {
@@ -134,7 +198,7 @@ try {
             $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity, 'Read', 'Allow'))
             Set-Acl -LiteralPath $secured -AclObject $acl
             $entry = $store.Archive($secured, (Join-Path $archiveRoot 'security\x.cpp'), $sourceHash, (Get-Item $secured).Length, $true)
-            Need ($entry.Storage -eq 'NewObject' -and $entry.ArchivedId -cne $one[0].ArchivedId) 'Different DACL shared.'
+            Need ($entry.Storage -eq $newPayloadStorage -and $entry.ArchivedId -cne $one[0].ArchivedId) 'Different DACL shared.'
             Need ((Get-Acl -LiteralPath $entry.ArchivedPath).Sddl -ceq (Get-Acl -LiteralPath $secured).Sddl) 'DACL not preserved.'
         }
         Check 'protected-read-only-dacl' {
@@ -148,7 +212,7 @@ try {
             Need ((Get-Acl -LiteralPath $entry.ArchivedPath).Sddl -ceq (Get-Acl -LiteralPath $restricted).Sddl) 'Protected DACL changed.'
             Need ($entry.Storage -eq 'Independent') 'Restrictive DACL should use a verified independent copy.'
         }
-        Check 'link-limit-starts-new-object' {
+        Check 'link-limit-starts-new-object' -RequiresHardlinks {
             # Exercise the actual production cap, without requiring elevated fsutil access.
             $existing = [RedPrism.Archives.Store]::LinkCount($one[0].ObjectPath)
             for ($index = $existing; $index -lt 900; $index++) {
@@ -157,19 +221,23 @@ try {
             $entry = $store.Archive($source, (Join-Path $archiveRoot 'link-cap\x.cpp'), $sourceHash, (Get-Item $source).Length, $true)
             Need ($entry.Storage -eq 'NewObject' -and $entry.ArchivedId -cne $one[0].ArchivedId) 'Link cap did not create independent shard.'
         }
-        Check 'readonly-input-and-preexisting-hardlinks' {
+        Check 'readonly-input' {
             $readonly = NewInput 'readonly.cpp' 'original readonly payload'
             [IO.File]::SetAttributes($readonly, [IO.FileAttributes]::ReadOnly)
             $entry = $store.Archive($readonly, (Join-Path $archiveRoot 'readonly\x.cpp'), (Hash $readonly), (Get-Item $readonly).Length, $true)
-            Need ((Get-Item -LiteralPath $readonly -Force).IsReadOnly -and $entry.Storage -eq 'NewObject') 'Readonly input changed.'
+            Need ((Get-Item -LiteralPath $readonly -Force).IsReadOnly -and $entry.Storage -eq $newPayloadStorage) 'Readonly input changed.'
             $repeat = $store.Archive($readonly, (Join-Path $archiveRoot 'readonly-two\x.cpp'), (Hash $readonly), (Get-Item $readonly).Length, $true)
-            Need ($repeat.Storage -eq 'Reused' -and [IO.File]::GetAttributes($entry.ArchivedPath) -eq [IO.File]::GetAttributes($readonly)) 'Link creation changed the original backup attributes.'
+            $repeatStorage = if ($usesHardlinks) { 'Reused' } else { 'Independent' }
+            Need ($repeat.Storage -eq $repeatStorage -and
+                [IO.File]::GetAttributes($entry.ArchivedPath) -eq [IO.File]::GetAttributes($readonly)) 'Archive changed the original backup attributes.'
+        }
+        Check 'preexisting-hardlinks' -RequiresHardlinks {
             New-Item -ItemType HardLink -Path (Join-Path $inputRoot 'prelinked.cpp') -Target $source | Out-Null
             $entry = $store.Archive($source, (Join-Path $archiveRoot 'prelinked\x.cpp'), $sourceHash, (Get-Item $source).Length, $true)
             Need ($entry.Storage -eq 'Independent' -and $entry.ArchivedId -cne $entry.OriginalId) 'Prelinked input must stay independent.'
         }
     } finally { $store.Dispose() }
-    Check 'mutable-shared-object-refused' {
+    Check 'mutable-shared-object-refused' -RequiresHardlinks {
         $binaryEntry = @(Get-Content (Join-Path $first.Archive 'evidence-manifest.json') -Raw | ConvertFrom-Json) | Where-Object Path -EQ $binary
         [IO.File]::SetAttributes($binaryEntry.ObjectPath, [IO.FileAttributes]::Normal)
         try {
@@ -177,7 +245,7 @@ try {
             Need (-not (Test-Path (Join-Path $archiveRoot 'mutable-object\archive-completed.json'))) 'Writable object accepted.'
         } finally { [IO.File]::SetAttributes($binaryEntry.ObjectPath, [IO.FileAttributes]::ReadOnly) }
     }
-    Check 'corrupt-shared-object-fails-closed' {
+    Check 'corrupt-shared-object-fails-closed' -RequiresHardlinks {
         $binaryEntry = @(Get-Content (Join-Path $first.Archive 'evidence-manifest.json') -Raw | ConvertFrom-Json) | Where-Object Path -EQ $binary
         $blob = $binaryEntry.ObjectPath
         [IO.File]::SetAttributes($blob, [IO.FileAttributes]::Normal)
@@ -187,9 +255,9 @@ try {
         Need (-not (Test-Path (Join-Path $archiveRoot 'corrupt\archive-completed.json'))) 'Corruption accepted.'
         Need ((Hash $source) -ceq $sourceHash) 'Original lost after store corruption.'
     }
-    Json (Join-Path $root 'tests-passed.json') @{ Passed = $passes.Count; Cases = $passes.ToArray(); FixtureRoot = $root; ScriptHash = (Hash $PSCommandPath) }
+    Json (Join-Path $root 'tests-passed.json') @{ Passed = $passes.Count; Cases = $passes.ToArray(); FileSystem = $fileSystem; NotApplicable = $notApplicable.ToArray(); FixtureRoot = $root; ScriptHash = (Hash $PSCommandPath) }
     Write-Host "$($passes.Count) archive scenarios passed; retained fixtures: $root"
 } catch {
-    Json (Join-Path $root 'tests-failed.json') @{ Error = $_.Exception.Message; Passed = $passes.ToArray(); FixtureRoot = $root }
+    Json (Join-Path $root 'tests-failed.json') @{ Error = $_.Exception.Message; Passed = $passes.ToArray(); FileSystem = $fileSystem; NotApplicable = $notApplicable.ToArray(); FixtureRoot = $root }
     throw
 }

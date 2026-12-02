@@ -481,6 +481,7 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
     AppSettings settings;
     std::wstring settingsPath;
     std::optional<FileOutputTarget> settingsTarget;
+    std::optional<FileOutputTarget> deferredLegacy;
     wil::unique_hmodule satellite;
     const auto shutdown = wil::scope_exit([&]() noexcept
     {
@@ -499,6 +500,9 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
             SettingsLoadResult loaded = SettingsStore::LoadCold(settingsPath);
             settings                  = std::move(loaded.settings);
             settingsTarget            = std::move(loaded.acceptedTarget);
+            deferredLegacy            = std::move(loaded.deferredLegacyTarget);
+            if (loaded.status == SettingsLoadStatus::MigrationDeferred)
+                OutputDebugStringW(L"Legacy settings are active. Canonical settings migration is deferred.\n");
             if (loaded.status == SettingsLoadStatus::Invalid)
             {
                 OutputDebugStringW(loaded.templateWritten ? L"The invalid settings were backed up and the template was saved.\n"
@@ -509,11 +513,10 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
                 OutputDebugStringW(L"The settings file uses an unsupported document shape. RedPrism is using defaults.\n");
             }
         }
-        satellite.reset(Localization::LoadSatelliteModule(
-            Localization::SatelliteCandidates(Localization::ExecutableDirectory(), settings.language, Localization::SystemUiLanguages())));
+        satellite.reset(Localization::LoadSatelliteModule(Localization::ExecutableDirectory(), settings.language, Localization::SystemUiLanguages()));
         SetStringResourceSatellite(satellite.get());
     }
-    application->UseSettings(std::move(settingsPath), settings, std::move(settingsTarget));
+    application->UseSettings(std::move(settingsPath), settings, std::move(settingsTarget), std::move(deferredLegacy));
 
     const HRESULT processing = application->InitializeProcessing();
     if (! harness && SUCCEEDED(processing))

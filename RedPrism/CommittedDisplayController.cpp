@@ -1082,6 +1082,8 @@ void CommittedDisplayController::DeviceChangedOwner() noexcept
         return;
     if (_ownsCommandPump)
         _commands->DeviceChangedOwner();
+    if (_published)
+        RetireCacheOwner(*_published); // Do not wait for a new graph before excluding the old device's publication.
     for (auto& cell : _cells)
         if (cell.phase == Phase::RetiringGpu && cell.quarantine)
             cell.recoveryArmed = true;

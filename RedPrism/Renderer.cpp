@@ -450,9 +450,9 @@ ID3D11DeviceContext* Renderer::Context() const noexcept
 
 HRESULT Renderer::StageResult(Stage stage, HRESULT result) noexcept
 {
-    if (_injecting && _injectedStage == stage)
+    if (_remainingStageFailures != 0 && _injectedStage == stage)
     {
-        _injecting = false;
+        --_remainingStageFailures;
         return _injectedResult;
     }
     return result;
@@ -465,8 +465,9 @@ bool Renderer::DeviceLostAfter(HRESULT result) const noexcept
     return IsDeviceLost(result) || (_device && FAILED(_device->GetDeviceRemovedReason()));
 }
 
-HRESULT Renderer::RecoverFromStage() noexcept
+HRESULT Renderer::RecoverFromStage(HRESULT cause) noexcept
 {
+    _lastDeviceLoss = IsDeviceLost(cause) ? cause : _device->GetDeviceRemovedReason();
     const HRESULT recoveryResult = RecoverDevice();
     return SUCCEEDED(recoveryResult) ? S_FALSE : recoveryResult;
 }
@@ -480,7 +481,8 @@ HRESULT Renderer::Render(ChromeHost* chrome,
                          CanvasRenderer* composition,
                          const CanvasViewport* viewport,
                          const CanvasDocument* document,
-                         RecordedDisplayGraph* acknowledgedDisplay,
+                         RecordedDisplayGraph* (*borrowDisplay)(void*) noexcept,
+                         void* displaySource,
                          SelectionOutlineFrameSource* selectionOutline) noexcept
 {
     _canvasFailure           = S_OK;
@@ -522,7 +524,7 @@ HRESULT Renderer::Render(ChromeHost* chrome,
             if (DeviceLostAfter(chromeResult))
             {
                 _failedStage = Stage::ChromePrepare;
-                return RecoverFromStage();
+                return RecoverFromStage(chromeResult);
             }
             // DxUi E_ABORT: a callback changed the tree during the pass and the view already asked to be prepared
             // again. The retired frame is not drawn and not a failed frame; the host draws again, as after a rebuild.
@@ -535,6 +537,8 @@ HRESULT Renderer::Render(ChromeHost* chrome,
         }
     }
 
+    // Chrome preparation can dispatch owner callbacks. Only borrow the current graph afterwards.
+    auto* const acknowledgedDisplay = borrowDisplay ? borrowDisplay(displaySource) : nullptr;
     if (acknowledgedDisplay && viewport && chrome)
     {
         // A sealed, originally acknowledged graph has no owner Compose/upload/create stage. Validate both
@@ -553,10 +557,14 @@ HRESULT Renderer::Render(ChromeHost* chrome,
         if (FAILED(canvasResult))
         {
             if (DeviceLostAfter(canvasResult))
-                return RecoverFromStage();
+                return RecoverFromStage(canvasResult);
             _canvasFailure = canvasResult;
         }
         _context->OMSetRenderTargets(1, renderTargets, nullptr);
+    }
+    else if (borrowDisplay)
+    {
+        _canvasFailure = S_FALSE; // The current graph is pending. The chrome can still present.
     }
     else if (composition && composition->HasDevice() && document && viewport && chrome)
     {
@@ -580,7 +588,7 @@ HRESULT Renderer::Render(ChromeHost* chrome,
         {
             if (DeviceLostAfter(canvasResult))
             {
-                return RecoverFromStage();
+                return RecoverFromStage(canvasResult);
             }
             // The hole stays empty this frame; the chrome still presents, so the window keeps working and the
             // document can be saved (Decision D1). The host reports it.
@@ -610,7 +618,7 @@ HRESULT Renderer::Render(ChromeHost* chrome,
                                            : E_ABORT;
             _selectionOutlineFailure = drawn;
             if (FAILED(drawn) && DeviceLostAfter(drawn))
-                return RecoverFromStage();
+                return RecoverFromStage(drawn);
             if (drawn == S_OK)
                 ++_selectionOutlineDraws;
             _context->OMSetRenderTargets(1, renderTargets, nullptr);
@@ -636,7 +644,7 @@ HRESULT Renderer::Render(ChromeHost* chrome,
                                       : E_ABORT;
             _lassoDraftFailure  = drawn;
             if (FAILED(drawn) && DeviceLostAfter(drawn))
-                return RecoverFromStage();
+                return RecoverFromStage(drawn);
             if (drawn == S_OK)
                 ++_lassoDraftDraws;
             _context->OMSetRenderTargets(1, renderTargets, nullptr);
@@ -653,7 +661,7 @@ HRESULT Renderer::Render(ChromeHost* chrome,
         if (FAILED(chromeResult))
         {
             _failedStage = Stage::ChromeComposite;
-            return DeviceLostAfter(chromeResult) ? RecoverFromStage() : chromeResult;
+            return DeviceLostAfter(chromeResult) ? RecoverFromStage(chromeResult) : chromeResult;
         }
     }
 
@@ -672,7 +680,7 @@ HRESULT Renderer::Render(ChromeHost* chrome,
     _lastPresentResult = presentResult;
     if (FAILED(presentResult) && DeviceLostAfter(presentResult))
     {
-        return RecoverFromStage();
+        return RecoverFromStage(presentResult);
     }
     if (FAILED(presentResult))
     {

@@ -126,9 +126,10 @@ public:
                    CanvasRenderer* composition,
                    const CanvasViewport* viewport,
                    const CanvasDocument* document,
-                   RecordedDisplayGraph* acknowledgedDisplay     = nullptr,
+                   RecordedDisplayGraph* (*borrowDisplay)(void*) noexcept = nullptr,
+                   void* displaySource = nullptr,
                    SelectionOutlineFrameSource* selectionOutline = nullptr) noexcept;
-    // The canvas stage's failure in the last Render, S_OK when the canvas drew.
+    // The canvas stage's failure, or S_FALSE while the current acknowledged graph is pending.
     [[nodiscard]] HRESULT CanvasFailure() const noexcept
     {
         return _canvasFailure;
@@ -137,6 +138,10 @@ public:
     [[nodiscard]] Stage FailedStage() const noexcept
     {
         return _failedStage;
+    }
+    [[nodiscard]] HRESULT LastDeviceLoss() const noexcept
+    {
+        return _lastDeviceLoss;
     }
     // True only when this Render attempt completed a canvas blit, distinct from a chrome-only Present.
     [[nodiscard]] bool CanvasDrawn() const noexcept
@@ -194,11 +199,11 @@ public:
     HRESULT RecoverDeviceForUtility(HRESULT result) noexcept;
     // Self-test seam: the next time `stage` runs it reports `result` instead of its own (a device-lost code makes
     // the stage look like a removed device).
-    void FailNextStageForTest(Stage stage, HRESULT result) noexcept
+    void FailNextStageForTest(Stage stage, HRESULT result, unsigned count = 1) noexcept
     {
         _injectedStage  = stage;
         _injectedResult = result;
-        _injecting      = true;
+        _remainingStageFailures = count;
     }
 
 private:
@@ -216,7 +221,7 @@ private:
     // A failed stage whose result, or the device itself (GetDeviceRemovedReason), says the device is gone.
     [[nodiscard]] bool DeviceLostAfter(HRESULT result) const noexcept;
     // Rebuilds after a stage found the device gone: S_FALSE when rebuilt, the rebuild's failure otherwise.
-    HRESULT RecoverFromStage() noexcept;
+    HRESULT RecoverFromStage(HRESULT cause) noexcept;
     [[nodiscard]] HRESULT StageResult(Stage stage, HRESULT result) noexcept;
 
     std::uint64_t _selectionOutlineDraws       = 0;
@@ -251,7 +256,8 @@ private:
     std::uint64_t _deviceGeneration    = 0;
     Stage _injectedStage               = Stage::Present;
     HRESULT _injectedResult            = S_OK;
-    bool _injecting                    = false;
+    unsigned _remainingStageFailures   = 0;
+    HRESULT _lastDeviceLoss             = S_OK;
     Stage _failedStage                 = Stage::Present;
     float _layoutDpi                   = 0;
     std::array<float, 4> _clearColor{0.118f, 0.118f, 0.133f, 1.0f};

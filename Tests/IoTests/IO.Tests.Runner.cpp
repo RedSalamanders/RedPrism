@@ -2887,6 +2887,53 @@ void TestGuardedSettingsStore()
                SettingsStore::LoadLive(recovered) == AppSettings{},
            "settings.migration.preserves-invalid-legacy-bytes");
 
+    const auto deferredLegacyPath = (root / L"deferred" / L"settings.json").wstring();
+    const auto deferredPath = (root / L"deferred" / L"REDPRISM.SETTINGS.JSON").wstring();
+    Expect(SettingsStore::WriteFileAtomic(deferredLegacyPath, original), "settings.migration.deferred-fixture");
+    struct MigrationRace
+    {
+        const wchar_t* canonical;
+        bool publishSettings;
+        bool raced = false;
+    };
+    const auto compete = [](void* context, FileOutputPublishStage stage) noexcept
+    {
+        if (stage != FileOutputPublishStage::BeforeFinalCheck)
+            return;
+        auto& race = *static_cast<MigrationRace*>(context);
+        if (! race.publishSettings)
+            race.raced = CreateDirectoryW(race.canonical, nullptr) != FALSE;
+        else
+        {
+            wil::unique_hfile file{CreateFileW(race.canonical, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
+            constexpr char bytes[] = R"({"schema":1,"theme":"light","winner":true})";
+            DWORD written = 0;
+            race.raced = file && WriteFile(file.get(), bytes, sizeof(bytes) - 1, &written, nullptr) && written == sizeof(bytes) - 1;
+        }
+    };
+    MigrationRace blocked{deferredPath.c_str(), false};
+    const auto deferred = SettingsStore::LoadCold(deferredPath, {&blocked, compete});
+    Expect(blocked.raced && deferred.status == SettingsLoadStatus::MigrationDeferred && deferred.settings.theme == ThemePreference::Dark &&
+               ! deferred.acceptedTarget && deferred.deferredLegacyTarget && FileText(deferredLegacyPath) == original,
+           "settings.migration.failed-initial-publish-keeps-settings-and-legacy-version");
+    Expect(RemoveDirectoryW(deferredPath.c_str()) != FALSE, "settings.migration.removes-fixture-only-blocker");
+    if (deferred.deferredLegacyTarget)
+    {
+        MigrationRace winner{deferredPath.c_str(), true};
+        const auto concurrent = SettingsStore::LoadCold(deferredPath, {&winner, compete});
+        const auto winnerBytes = FileText(deferredPath);
+        Expect(winner.raced && concurrent.status == SettingsLoadStatus::Loaded && concurrent.acceptedTarget &&
+                   concurrent.settings.theme == ThemePreference::Light && winnerBytes.find("winner") != std::string::npos &&
+                   SettingsStore::SaveDeferredMigration(deferredPath, deferred.deferredLegacyTarget.value(), pending, nullptr) == kOutputVersionConflict &&
+                   FileText(deferredPath) == winnerBytes,
+               "settings.migration.concurrent-canonical-wins-and-deferred-save-preserves-it");
+        Expect(DeleteFileW(deferredPath.c_str()) &&
+                   SUCCEEDED(SettingsStore::SaveDeferredMigration(deferredPath, deferred.deferredLegacyTarget.value(), pending, &published)) && published &&
+                   FileText(deferredPath).find("vendor") != std::string::npos && FileText(deferredLegacyPath) == original &&
+                   SettingsStore::LoadLive(deferredPath) == pending,
+               "settings.migration.later-save-merges-accepted-legacy-extensions");
+    }
+
     bool temporaryLeft = false;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root, error))
         temporaryLeft = temporaryLeft || entry.path().filename().wstring().find(L".~") != std::wstring::npos;
