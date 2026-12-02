@@ -163,7 +163,7 @@ if ($Suites -contains 'IO' -or $Suites -contains 'Runtime' -or $Suites -contains
         $fixtureParent = $env:RUNNER_TEMP
     }
     else {
-        $fixtureParent = if ($env:REDPRISM_PERF_ROOT) { $env:REDPRISM_PERF_ROOT } else { Join-Path ($env:SystemDrive + '\\') 'RedPrism.Perf' }
+        $fixtureParent = if ($env:REDPRISM_PERF_ROOT) { $env:REDPRISM_PERF_ROOT } else { [IO.Path]::Combine(($env:SystemDrive + [IO.Path]::DirectorySeparatorChar), 'RedPrism.Perf') }
         if ($fixtureParent -inotmatch '^[A-Z]:\\RedPrism[.]Perf$' -or
             [IO.DriveInfo]::new([IO.Path]::GetPathRoot($fixtureParent)).DriveType -ne [IO.DriveType]::Fixed) {
             throw 'Native fixtures require an existing marked local RedPrism.Perf root.'
