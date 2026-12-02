@@ -110,7 +110,7 @@ int RunKernelCliTests()
     check(! ParseArguments({L"--bench", L"ui-sampler-Smoke"}, parsed, error) && error == L"ui-sampler-Smoke", "bench-sampler-value-is-case-sensitive");
 
     const RedPrismCommandLineSwitch* isaSwitch = RedPrismFindSwitch(L"--isa");
-    const std::wstring help                    = RedPrismFormatCommandLineHelp();
+    const std::wstring help                    = RedPrismFormatCommandLineHelp(true);
     check(isaSwitch != nullptr && isaSwitch->valueKind == RedPrismSwitchValue::Separate &&
               std::wstring_view{isaSwitch->value} == L"<scalar|sse2|avx2|avx512|neon>" && std::wstring_view{isaSwitch->group} == L"Diagnostics" &&
               help.find(L"--isa") != std::wstring::npos && help.find(isaSwitch->value) != std::wstring::npos,

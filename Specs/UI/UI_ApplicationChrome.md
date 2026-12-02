@@ -25,8 +25,11 @@ resolves with positional placeholders only.
 Languages (C14) use resource-only modules at `<exe dir>\Lang\RedPrism-<tag>.dll`
 built from the same `.rc` with the same ids (`Common/Localization.*`). An ordinary start tries the `language`
 setting's tag and primary subtag, then each Windows display language and its primary subtag. Each candidate
-prefers the shared layout and can still load from the previous satellite directory. The first module to load
-as data supplies the localized strings. `LoadStringResource(nullptr, id)` falls back to the embedded English
+prefers the shared layout and can still load from `Languages\<tag>\RedPrism.resources.dll`. The loader accepts
+the same 2–84 ASCII-unit tag grammar as settings and verifies ordinary installation and satellite path entries.
+Reparse entries are skipped. The first exclusive data/image-resource mapping supplies the localized strings.
+The app holds that resource mapping through its usage. On-disk satellite replacement can proceed when the
+app releases the mapping. `LoadStringResource(nullptr, id)` falls back to the embedded English
 table for missing IDs. The embedded helper variants read their module's table directly. The embedded table is English, so an English tag ends the candidates after its own family: `language: "en"`
 keeps English over a satellite for the Windows display language, and an English display language ahead of another
 one keeps it too (a regional English table such as `en-GB` may still load). No translation ships in v1; the harness

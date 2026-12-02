@@ -25,8 +25,18 @@ A Debug harness run also ends with exit code 3 at the first CRT assertion or err
 
 ## Handlers
 
-`CrashDumps::InstallCrashHandler(directory)` runs before anything else in `wWinMain`'s `RunApplication`, once the
-command line parsed:
+`wWinMain` initializes diagnostics and handles its diagnostics-only commands. `RunApplication` parses the
+command line and resolves crash storage before arming `CrashDumps::InstallCrashHandler`. Help/version, invalid
+commands and those early configuration steps can exit before the handlers are installed. Kernel setup, COM,
+application construction and every private worker follow installation.
+
+Crash storage accepts an absolute fixed local DOS directory and its extended DOS spelling. Validation checks
+components and reserves 64 of the 1,024 UTF-16 units for generated filenames before registering any handler.
+Long paths use the extended prefix. Relative, UNC, device and overlong input is refused. At capture the writer
+requires ordinary directory components and refuses reparse redirection. Harnesses with no usable owned crash
+location still install the process handlers with disk capture disabled.
+
+The configured outcomes are:
 
 | Failure | Handler | Exit code |
 | --- | --- | --- |
@@ -56,7 +66,10 @@ invariant failure and calls `std::terminate`; the existing installed handler rec
 event/wait creation failures instead propagate an HRESULT and unwind before work can be accepted. Endpoint
 callbacks install the worker terminate handler before accessing state. A private injected-failure qualification
 runs separate children and verifies the actual dump, marker and exception code; it never installs handlers in
-the in-process Host suite.
+the in-process Host suite. Budget and dimension refusals remain recoverable in brush and adjustment work.
+Unexpected allocation in a scheduler operation propagates to the job owner as `E_OUTOFMEMORY`. Unexpected
+allocation through a `noexcept` host boundary reaches the configured terminate handler. An allocation failure
+cannot masquerade as an empty brush result or a donorless content fill.
 
 Debug CRT assertion dialogs are separate and stay as they are for developers; the test executables route them to
 stderr ([`Testing_Validation.md`](../Testing/Testing_Validation.md)).
@@ -90,4 +103,5 @@ waits for a second fault.
 `HostTests` `crash.*` checks the default directory, retention at zero, ten and eleven owned reports,
 preservation of legacy and unrelated files, and a real minidump in an isolated fixture. It checks that the
 marker is claimed once for both current and legacy dumps, rejects a path outside the store and refuses an
-empty directory. The crash probes exercise the installed filter end to end.
+empty directory. It exercises rejected path forms and a dump and marker at the configured length boundary.
+The crash probes exercise the installed filter end to end.

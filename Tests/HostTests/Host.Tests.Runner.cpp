@@ -1162,6 +1162,7 @@ void TestStringTable() noexcept
                                          IDS_UNIT_CENTIMETERS,
                                          IDS_A11Y_PALETTE_NAME,
                                          IDS_STATUS_BUSY,
+                                         IDS_SETTINGS_MIGRATION_DEFERRED,
                                          IDS_STATUS_QUEUED_STALE,
                                          IDS_A11Y_JOB_PROGRESS,
                                          IDS_KEY_CTRL,

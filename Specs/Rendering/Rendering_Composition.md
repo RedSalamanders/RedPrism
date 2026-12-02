@@ -421,18 +421,20 @@ A frame never closes the window on its own (RF-401):
 - **Device loss at any stage**: when chrome `Prepare`, the composition, the blit, chrome `Composite` or `Present`
   fails with `DXGI_ERROR_DEVICE_REMOVED`, `DXGI_ERROR_DEVICE_RESET`, `DXGI_ERROR_DEVICE_HUNG` or
   `DXGI_ERROR_DRIVER_INTERNAL_ERROR`, or when `GetDeviceRemovedReason` fails, the renderer rebuilds the device,
-  swap chain and target (the chrome follows through `ReplaceDevice`), returns `S_FALSE`, and the host rebinds the
-  composition and the brush engine and draws again on the new device. Releasing the old device's objects clears the
+  swap chain and target (the chrome follows through `ReplaceDevice`), returns `S_FALSE` and advances the device
+  generation. The host rebinds the composition and brush engine before its one immediate redraw attempt. Releasing the old device's objects clears the
   immediate context, drops the target view and the swap chain, and only then flushes that context: D3D11 destroys a
   released flip-model swap chain at the next flush, and until then the window stays bound to it and creating the new
   one fails with `E_ACCESSDENIED`. Nothing else may be relied on to flush it (DxUi's embedded host does not).
 - **Superseded chrome frame**: chrome `Prepare` returning `E_ABORT` draws nothing of that frame; the renderer returns
-  `S_FALSE` on the same device and the host draws again. It is not a failed frame.
+  `S_FALSE` on the same generation. It consumes neither the rebuild nor the failure budget.
 - **Canvas failure** (the composition or the blit fails without device loss, for example out of memory): the frame
   still presents the chrome with the hole empty, and a notice says the canvas could not be drawn and that the
   document is intact (`IDS_ERROR_CANVAS_DRAW`, once per failure run). The next frame tries the canvas again.
-- **Persistent failure**: three failed frames in a row (a chrome stage, a rebuild that fails, a wait that fails, an
-  adapter change or a resize that fails) stop drawing and route through the normal close (`WM_CLOSE`), so a modified
+- **Persistent failure**: three failed frames or successful device rebuilds without an intervening non-occluded
+  Present stop drawing and route through the normal close (`WM_CLOSE`). The immediate retry shares that budget.
+  A non-occluded Present resets it. Unrecoverable wait, adapter or resize failures follow their existing close
+  paths. A modified
   document asks to be saved first; if that close is cancelled the window stays, undrawn, and can still save.
 
 ## Present order
@@ -441,7 +443,9 @@ Clear → chrome `Prepare` (layout, hole) → `Compose` (only when dirty) + `Bli
 checkerboard + optional pixel grid; canvas mips generated first when zoomed out and the composite changed) → DxUi
 `Composite` over the canvas (its surface is transparent where no control paints, so tooltips and popups can overlap
 the canvas) → one `Present`. The C1 scheduler waits on application visibility, minimize, cloak, power and
-suspend events. A `DXGI_STATUS_OCCLUDED` result records an unsuccessful presentation attempt.
+suspend events. Cloak notifications are scoped to the owning UI thread and matched to the exact HWND. A
+`DXGI_STATUS_OCCLUDED` result records an unsuccessful presentation attempt. It does not replace the visibility
+events as the scheduling authority for the flip-model chain.
 
 ## Validation
 
@@ -986,7 +990,10 @@ ordinary activation and visible G1 are independently required.
 A committed display failure is keyed to the exact document authority and device generation that failed.
 Current-source failure checks and canvas notices must ignore a retained error from another key, including while
 its replacement source is suspended. The actual current device-binding error also refuses useful publication;
-absence of a ready source alone is not failure or publication authority.
+absence of a ready source alone is not failure or publication authority. A device change retires the previous
+acknowledged graph from frame use immediately. The renderer borrows the current graph after chrome preparation.
+A pending graph reports `S_FALSE` for the canvas and may still present the chrome. An unexpected `E_ABORT` or
+other failure from the current graph retains the normal canvas error.
 
 
 Final publication updates the actual Chrome prepared-row consumer to the same current epoch before the

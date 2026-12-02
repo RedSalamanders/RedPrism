@@ -3137,6 +3137,8 @@ HRESULT Application::CreateMainWindow(bool visible) noexcept
     {
         OutputDebugStringW(L"Settings live reload could not start.\n");
     }
+    if (_settingsDeferredLegacy)
+        (void)PostMessageW(window, kNoticeMessage, IDS_SETTINGS_MIGRATION_DEFERRED, 0);
     return S_OK;
 }
 
@@ -6215,6 +6217,8 @@ LRESULT Application::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
             CloseMainWindow();
             return 0;
         case kNoticeMessage:
+            if (wParam == IDS_SETTINGS_MIGRATION_DEFERRED && ! _settingsDeferredLegacy)
+                return 0; // The watcher already adopted a valid canonical version.
             if (_prompts->ShowNotice(_chrome.get(), FormatPostedNotice(static_cast<UINT>(wParam), static_cast<int>(lParam))))
             {
                 InvalidateFrame();
@@ -8856,13 +8860,46 @@ int Application::RunRenderingSelfTest() noexcept
     (void)HandleMessage(_window.get(), WM_SIZE, SIZE_RESTORED, MAKELPARAM(clientWidth, clientHeight));
     frame();
     const bool restoredDrawn = _composition.CanvasSurfaceBytes() != 0;
-    _windowVisible           = true;
-    UpdateWindowCloaked(true);
-    const bool cloakedReleased = _composition.CanvasSurfaceBytes() == 0;
-    UpdateWindowCloaked(false);
-    frame();
+    _windowVisible = true;
+    const auto requestNativeCloak = [&](BOOL desired) noexcept
+    {
+        if (FAILED(DwmSetWindowAttribute(_window.get(), DWMWA_CLOAK, &desired, sizeof(desired))))
+            return false;
+        const auto start = GetTickCount64();
+        do
+        {
+            MSG cloak{};
+            while (PeekMessageW(&cloak, _window.get(), kWindowCloakChangedMessage, kWindowCloakChangedMessage, PM_REMOVE))
+                (void)HandleMessage(cloak.hwnd, cloak.message, cloak.wParam, cloak.lParam);
+            if (_windowCloaked == (desired != FALSE))
+                return true;
+            (void)MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_POSTMESSAGE, 0);
+        } while (GetTickCount64() - start < 2000);
+        return false;
+    };
+    const auto beforeCloak = _renderer.PresentAttemptCount();
+    const bool receivedCloak = requestNativeCloak(TRUE);
+    auto cloakedState = ReadHostFrameState();
+    cloakedState.chromeAnimating = true;
+    cloakedState.frameInvalidated = true;
+    const bool cloakedReleased = receivedCloak && _composition.CanvasSurfaceBytes() == 0 &&
+                                 SelectHostFrameAction(cloakedState) == HostFrameAction::WaitForMessage &&
+                                 _renderer.PresentAttemptCount() == beforeCloak;
+    const bool restored = requestNativeCloak(FALSE);
+    const auto latency = _renderer.FrameLatencyWaitableObject();
+    const bool ready = restored && SelectHostFrameAction(ReadHostFrameState()) == HostFrameAction::Render &&
+                       latency && WaitForSingleObject(latency, 1000) == WAIT_OBJECT_0;
+    if (ready)
+        frame();
     ReleaseSurfacesWhileUnseen();
-    const bool visibleKept = _composition.CanvasSurfaceBytes() != 0;
+    const auto afterCloak = _renderer.PresentAttemptCount();
+    const bool visibleKept = ready && _composition.CanvasSurfaceBytes() != 0 && afterCloak == beforeCloak + 1;
+    std::printf("rendering.native-cloak events=%u restored=%u waitable=%u presents=%llu->%llu\n",
+                receivedCloak ? 1u : 0u,
+                restored ? 1u : 0u,
+                ready ? 1u : 0u,
+                static_cast<unsigned long long>(beforeCloak),
+                static_cast<unsigned long long>(afterCloak));
     _windowCloaked         = wasCloaked;
     _windowVisible         = false;
     _displayPoweredOn      = displayPoweredOn;

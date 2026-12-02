@@ -330,6 +330,8 @@ std::string Serialize(const AppSettings& settings, std::string_view existingJson
             if (const std::optional<int> existingSchema = SchemaOf(existingRoot); existingSchema.has_value())
             {
                 doc.reset(yyjson_doc_mut_copy(existing.get(), nullptr));
+                if (! doc)
+                    return {}; // Keep the accepted file if its unknown data cannot be copied.
                 schema            = std::max(schema, existingSchema.value());
                 existingShortcuts = yyjson_obj_get(existingRoot, "shortcuts");
             }
@@ -603,7 +605,7 @@ namespace
         return std::nullopt;
 
     result.settings = std::move(*settings);
-    if (FAILED(WriteAcceptedBytes(destination, bytes, &result.acceptedTarget, policy)))
+    if (FAILED(WriteAcceptedBytes(destination, bytes, &result.acceptedTarget, policy)) || ! result.acceptedTarget)
     {
         // Creation is exclusive. If another process published a valid file, load its version and leave its bytes alone.
         if (auto current = LoadLive(destination.path, &result.acceptedTarget))

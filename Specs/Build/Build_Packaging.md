@@ -43,6 +43,7 @@ is no auto-update: RedPrism never contacts a server ([`Core_CrashHandling.md`](.
 | `ThirdPartyNotices\\dxui.txt` | The MIT license from the pinned DxUi source checkout. |
 | `ThirdPartyNotices\\dxui-*.txt` | The pinned source's KaTeX, rapidyaml and its bundled libraries, toml++, Unicode and WHATWG notices. Packaging verifies all DxUi notice hashes in the final ZIP. SDK builds stage the verified SDK notice bundle in `ThirdPartyNotices\\DxUiSdk`. |
 | `README.md`, `usage.md` | `docs/README.md` and `docs/usage.md` as shipped |
+| `SettingsStore.schema.json` | The canonical settings authoring schema, shared by both profile names |
 | `LICENSE.txt` | The project's MIT license; third-party notices retain their own licenses |
 | `THIRD-PARTY-NOTICES.md` | The list of every component the package compiles in or ships, with its license |
 | `Lang\RedPrism-<tag>.dll` | Releases with translated resource modules stage them in this shared layout. v1 contains the embedded English table. [Chrome strings](../UI/UI_ApplicationChrome.md#strings) |
@@ -53,10 +54,11 @@ Nothing else: no settings template (the app writes it), no crash folder, no regi
 
 The ZIP is expanded into a fresh folder and the extracted executable runs with a `Path` reduced to
 `%SystemRoot%\System32`, `%SystemRoot%` and `System32\Wbem`, so a DLL the package forgot cannot be found on the
-developer's machine: `--help` MUST exit 0 and print the command catalog; `--self-test --warp` MUST refuse with exit 2;
-`--screenshot <owned-path> --warp` MUST exit 0 and create a nonempty hidden native capture. The extracted executable
-MUST carry the packaged file version. The extracted executable's `--version` command exits within 30 seconds
-and prints that same file version. Smoke evidence is retained. The full in-product regression suite belongs to
+developer's machine. Production `--help` lists the capture switches and supported benchmarks and omits the
+test-only probes. `--self-test --warp` must still refuse with exit 2. Both `--capture <owned-path> --warp`
+and its `--screenshot` alias must create a nonempty hidden native capture with embedded resources.
+The packaged settings schema must match its source SHA-256. The executable must carry the packaged file version.
+Its `--version` command must exit within 30 seconds and report the same version. Smoke evidence is retained. The full in-product regression suite belongs to
 the preceding test-enabled Release role; see [unified CI](Build_UnifiedCI.md). The smoke is skipped with a notice when the host cannot run the platform (ARM64 packaged on x64) or
 with `-SkipSmoke`.
 
