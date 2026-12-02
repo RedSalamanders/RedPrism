@@ -110,6 +110,17 @@ int Application::RunStandaloneCommittedDisplaySelfTest(HINSTANCE instance) noexc
                        owner->_renderer.PresentCount() == occludedPresents && owner->_renderer.IsOccluded() && owner->_renderer.CanvasDrawn() &&
                        SUCCEEDED(owner->_renderer.CanvasFailure()) && owner->_composition.CompositeCount() == legacyComposites,
                    "explicit-occlusion-still-blits-and-attempts-present-without-counting-visible-frame");
+            const auto deviceGeneration = owner->_renderer.DeviceGeneration();
+            const auto notices          = owner->_canvasFailureNotices;
+            owner->_renderer.FailNextStageForTest(Renderer::Stage::ChromePrepare, DXGI_ERROR_DEVICE_REMOVED);
+            owner->RenderFrame();
+            expect(owner->_renderer.DeviceGeneration() == deviceGeneration + 1 && ! owner->_acknowledgedCommittedDisplay &&
+                       owner->_renderer.CanvasFailure() == S_FALSE && ! owner->_renderer.CanvasDrawn() && owner->_canvasFailureNotices == notices,
+                   "new-device-pending-display-excludes-old-graph-without-error");
+            expect(settle() && owner->_acknowledgedCommittedDisplay, "new-device-republishes-current-document");
+            owner->_renderer.FailNextStageForTest(Renderer::Stage::Blit, E_ABORT);
+            owner->RenderFrame();
+            expect(owner->_renderer.CanvasFailure() == E_ABORT && owner->_canvasFailureNotices == notices + 1, "unexpected-current-display-abort-is-reported");
             const auto generation = owner->_session.Generation();
             owner->_session.SetOpacity(0.5);
             owner->DocumentChanged();

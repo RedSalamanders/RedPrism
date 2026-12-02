@@ -188,7 +188,9 @@ own/admit startup paths fails startup locally.
 | `--crash-probe-worker` | Fault two private-pool threads in this process; requires `--crash-probe <directory>`. The two switches may appear in either order. |
 | `--help` | Print the catalog and exit 0 |
 
-`--self-test` without `--warp` still uses WARP. Self-test MUST refuse a non-WARP device (exit 5).
+Test-enabled builds list `--self-test`, `--crash-probe` and `--crash-probe-worker`. Production help omits
+them and production invocations refuse them with exit 2. Benchmarks and both capture spellings ship.
+`--self-test` without `--warp` still uses WARP, and it must refuse a non-WARP device with exit 5.
 
 Exit codes: 0 ok, 1 allocation, 2 command line or window, 5 graphics (including a frame loop that stopped drawing
 after repeated failures; the window closed through the save prompt), 8 screenshot capture unsupported, 9 screenshot

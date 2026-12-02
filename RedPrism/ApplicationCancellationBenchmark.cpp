@@ -136,6 +136,9 @@ void Application::PrepareUiCancellationStep() noexcept
     OnTool(EditorTool::Move);
     _viewport.Fit(DocumentSize());
     _documentPath.clear();
+    _documentIsArchive = false;
+    _documentArchiveVersion.reset();
+    _documentFolderVersion.reset();
     // Capture refusal authority before the real command. Budget contexts are reported only after its
     // original notice, source/history preservation, owner settlement and a subsequent visible frame.
     state.previousImage            = _session.ActiveLayer() && _session.ActiveLayer()->asset ? _session.ActiveLayer()->asset->image : Raster{};

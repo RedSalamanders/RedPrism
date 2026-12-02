@@ -956,35 +956,30 @@ Real-clipboard `IoTests` and the hidden WARP runtime hold the existing shared
 Root/DxUi/sibling foreground or clipboard fixtures must not overlap it. Host, Document and Composition use
 private state and retain independent lifecycles; build/setup/archival hold no desktop admission. Admission
 itself does not activate a window or substitute for a native focus warning/restoration contract.
-The runtime callback retains that admission until its exact owned child exits, including after an observed
-failure or timeout. Such a timeout remains failed and reported with its retained logs/PID; the runner does
-not terminate the child or release a shared clipboard that it may still use. Failure-bound and functional
-assertions remain unchanged. Runner controls execute the actual suite/boundary selection and drain paths;
-the shared engine owns contender, nesting and abandoned-owner mutex controls.
+The runtime callback retains admission until Windows confirms exit of the exact child launched with
+`--self-test --warp`. An observed application failure, terminal line or timeout retains its failed verdict
+and both redirected streams. If the child is still alive after the applicable bound, the runner verifies
+the image and creation time through its retained process handle. It attempts a stack minidump with a
+five-second diagnostic bound, then requests termination through that same owned handle. It waits up to
+ten seconds for confirmation. If the OS or identity check prevents settlement, it keeps admission and
+waits for the original process in timed intervals. The runner never resolves a replacement PID or
+terminates an editor it did not launch. Raw stacks stay under `.build/private-test-stacks` outside uploads.
+The run retains a settlement record with attempt outcome, PID, creation time and actual exit code.
 
-The hidden WARP self-test failure bound defaults to 1,200 seconds. Optional
-`-SelfTestTimeoutSeconds` accepts 1,200–5,400 seconds; values above the default require `-Platform ARM64`
-on a native ARM64 host and are rejected before build on every other route. The hosted native ARM64 Release
-helper and shared native CI adapter request 5,400 seconds as a failure backstop. The shared x64 adapter
-retains the default. Byte-identical adapter routing controls verify both phases and architectures, complete
-suite arguments, the assertion probe, suppression of success receipts after test failure, and isolation of
-child job outputs from the caller's GitHub output file.
-This extends observation only: it does not establish
-a prior stall's cause, a performance fix, a G1 pass or successful runtime completion. A timeout fails with
-the process id reported, never killed.
+The hidden WARP failure bound defaults to 1,200 seconds. Optional `-SelfTestTimeoutSeconds` accepts
+1,200–5,400 seconds. Values above the default require `-Platform ARM64` on a native ARM64 host and are
+rejected before build on every other route. The hosted native ARM64 Release helper and shared adapter
+request 5,400 seconds. The shared x64 adapter retains the default. Adapter controls exercise both phases,
+suite arguments, assertion probes, suppression of success receipts after failure, and child output isolation.
 
-During the hidden WARP wait, the parent reads at most the last 16 KiB of stderr per
-250 ms observation. Only the complete, ordinal exact line `Clipboard host work did
-not acknowledge within the bounded wait.` establishes this known terminal failure.
-A five-second natural-exit grace preserves the actual exit code when available;
-otherwise the parent fails promptly and reports the still-live PID and original
-logs without terminating it. A terminal failure never permits subsequent suites
-or a success receipt, including an observed failure followed by exit zero. Missing,
-locked and incomplete log data establish no result; the ordinary watchdog remains
-the backstop. This reporting optimization neither identifies the native failure's
-cause nor repairs or qualifies the clipboard scenario. Tooling controls exercise
-real event-gated owned children, exact/partial/tail records, unavailable logs, actual
-exit codes, live-process preservation and the real entrypoint's failure branch.
+During the wait the parent reads at most the last 16 KiB of stderr per 250 ms observation. Only a
+newline-terminated, ordinal exact `Clipboard host work did not acknowledge within the bounded wait.`
+line is terminal. A five-second natural-exit grace preserves any actual exit code before settlement.
+A terminal line remains failed even after exit zero. Missing, locked or incomplete log data establish no
+result. The harness traces body exit, application shutdown/destruction and COM rundown separately.
+A stack or final marker is required to localize any future stall. Tooling controls cover exact/partial/tail
+records, ordinary and terminal exit, live timeout diagnostics, foreign-image refusal, actual child settlement
+and the entrypoint's fail-closed lease path.
 
 The native helper copies canonical stdout/stderr independently and records Application stdout and stderr
 progress, byte counts, last-write times, and bounded owned-process CPU/memory diagnostics. Unavailable CIM,
@@ -2301,6 +2296,15 @@ resolver prefers an already marked X: root, then another marked local root, and 
 Windows drive. An existing unmarked, malformed-marker or reparse root is never claimed or recursively cleaned.
 The marker is `.redprism-perf-owner` with exact ASCII bytes `RedPrism performance root owner v1` followed by LF.
 The ETW harness deletes only its own PID-named trace files and leaves the ownership marker in place.
+
+The native runner gives filesystem-using scopes a fresh short child under the existing marked local
+`RedPrism.Perf` root. Hosted native jobs place those fixtures in their runner-owned `RUNNER_TEMP`.
+`TEMP` and `TMP` carry that exact child to inherited native fixture callers and are restored when the run
+ends. I/O codec, path classification, cancellation and app runtime document fixtures use that common
+routing. Exact-length I/O controls refuse an unsuitable fixture path before looking outside it. Executable
+startup crash probes use their separate owned `.build/crash-probe-artifacts` path. Runner logs, tooling
+archive fixtures and result receipts remain evidence outputs in their owning directories.
+
 
 ## Skills
 

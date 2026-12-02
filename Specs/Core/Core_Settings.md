@@ -23,11 +23,16 @@ file is treated, and how the running application applies it. The chrome that sho
 profile's former file (`settings.json` for Release and `settings.debug.json` for Debug). It copies a valid
 document byte for byte with exclusive creation and keeps the legacy file. A competing canonical file wins
 and the migration never changes it. An invalid legacy file stays in place while the canonical path gets
-the template. An unreadable legacy file stays eligible for migration on a later start.
+the template. An unreadable legacy file stays eligible for migration on a later start. Windows profile filenames compare
+case-insensitively. If exclusive import fails and there is no valid canonical version to read, startup returns
+`MigrationDeferred` with the legacy settings and accepted legacy version. The editor posts a notice. A later save re-observes the canonical
+name. It merges accepted legacy extensions and creates a vacant canonical file, or preserves a canonical file
+created by another writer. A valid live reload adopts the new canonical version. A changed legacy file also
+withholds authority from the deferred write.
 
 The harness switches (`--self-test`, `--screenshot`, `--demo`, `--bench`, `--crash-probe`)
 MUST NOT read or write the user's file: they run with the defaults (dark chrome, English) and the self-test drives
-the live reload from a file of its own under `%TEMP%`.
+the live reload from a file of its own in the native fixture directory.
 
 ## Document
 
@@ -41,9 +46,9 @@ JSON5 non-finite literals.
 
 | Field | Type, range | Default | Applies |
 | --- | --- | --- | --- |
-| `schema` | integer ≥ 1 (currently 1; a newer value is kept on save) | 1 | — |
+| `schema` | integer 1–2147483647 (currently 1; a newer supported integer is kept on save) | 1 | — |
 | `theme` | `"system"`, `"light"`, `"dark"` | `"system"` | live |
-| `language` | BCP-47 tag (letters, digits, hyphens, 2–35 characters) or empty for Windows' display language | `""` | next start (the satellite table, [`UI_ApplicationChrome.md`](../UI/UI_ApplicationChrome.md) Strings) |
+| `language` | locale tag (2–84 ASCII letters/digits with single hyphen separators) or empty for Windows' display language | `""` | next start (the satellite table, [`UI_ApplicationChrome.md`](../UI/UI_ApplicationChrome.md) Strings) |
 | `layersPanelWidth` | number, clamped to 100–2000 DIP (the chrome clamps again to its 160–480) | 240 | live |
 | `sampleRing` | boolean (View › Sample Ring) | `true` | live |
 | `jpegQuality` | number clamped to 0–1 (File › Export JPEG) | 0.8 | live |
@@ -55,6 +60,11 @@ any theme with the system colors while it is on. A document that is not an objec
 (an integer, or a number with no fraction) or does not parse is not a settings document. A UTF-8 byte order mark
 before the object is allowed: the document is the same.
 
+The [settings authoring schema](../SettingsStore.schema.json) is packaged as `SettingsStore.schema.json`.
+Associate both profile filenames with it in a JSON editor or use `Test-Json -SchemaFile <absolute-path>` on
+strict JSON. This validates authored field types and ranges. The application continues to recognize JSON5
+and preserves unknown root and chord values according to the reader and merge rules.
+
 ## Cold load (startup)
 
 `SettingsStore::LoadCold(path)`:
@@ -62,7 +72,8 @@ before the object is allowed: the document is the same.
 | File | Result |
 | --- | --- |
 | a settings document | its settings (`Loaded`) |
-| missing | the defaults; the template (the defaults, serialized) is written (`Missing`) |
+| missing | a valid legacy document or the defaults and a template (`Missing` when no import is available) |
+| missing, with a valid legacy document whose import and canonical reload both failed | the legacy settings and accepted source version (`MigrationDeferred`) |
 | malformed JSON | preserve the bytes in `<path>.invalid-<yyyyMMdd-HHmmss-fff>` before replacing the same accepted version with the template. Use defaults (`Invalid`) |
 | readable JSON outside the settings contract | use defaults in memory, preserve the file at its path, and withhold save authority (`Incompatible`) |
 | unreadable (I/O error, larger than 16 MiB) | the defaults; nothing is written (`Unreadable`) |

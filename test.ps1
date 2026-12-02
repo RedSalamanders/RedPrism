@@ -152,7 +152,36 @@ $instrumented = $null -ne $scopedManifest -and @(Get-ScopedInstrumentation -Mani
 $evidence = Start-TestRunEvidence -Repository $repoRoot -LocalSdkCandidate:$localSdkMode -Context @{ project='RedPrism'; platform=$Platform; configuration=$Configuration; suites=$Suites; selfTestTimeoutSeconds=$SelfTestTimeoutSeconds; localSdkCandidate=$localSdkMode }
 $runPassed = $false
 $runFailure = $null
+$nativeFixture = $null
+$previousTemp = $env:TEMP
+$previousTmp = $env:TMP
+$previousPerfRoot = $env:REDPRISM_PERF_ROOT
 try {
+if ($Suites -contains 'IO' -or $Suites -contains 'Runtime' -or $Suites -contains 'Host' -or $Suites -contains 'Performance') {
+    Import-Module (Join-Path $repoRoot '.ci-engine/Tools/Modules/Ci.Policy.psm1')
+    if ($env:GITHUB_ACTIONS -ceq 'true' -and [IO.Directory]::Exists($env:RUNNER_TEMP)) {
+        $fixtureParent = $env:RUNNER_TEMP
+    }
+    else {
+        $fixtureParent = if ($env:REDPRISM_PERF_ROOT) { $env:REDPRISM_PERF_ROOT } else { [IO.Path]::Combine(($env:SystemDrive + [IO.Path]::DirectorySeparatorChar), 'RedPrism.Perf') }
+        if ($fixtureParent -inotmatch '^[A-Z]:\\RedPrism[.]Perf$' -or
+            [IO.DriveInfo]::new([IO.Path]::GetPathRoot($fixtureParent)).DriveType -ne [IO.DriveType]::Fixed) {
+            throw 'Native fixtures require an existing marked local RedPrism.Perf root.'
+        }
+        $marker = Assert-CiContainedPath -Root $fixtureParent -Path (Join-Path $fixtureParent '.redprism-perf-owner')
+        $markerBytes = [Convert]::ToHexString([Text.Encoding]::ASCII.GetBytes('RedPrism performance root owner v1' + [char]10))
+        if (-not [IO.File]::Exists($marker) -or [Convert]::ToHexString([IO.File]::ReadAllBytes($marker)) -cne $markerBytes) {
+            throw "Native fixtures require an existing marked RedPrism.Perf root. Checked $fixtureParent."
+        }
+        $env:REDPRISM_PERF_ROOT = $fixtureParent
+    }
+    $nativeFixture = Assert-CiContainedPath -Root $fixtureParent -Path (Join-Path $fixtureParent ('rpt-' + [guid]::NewGuid().ToString('N').Substring(0,12)))
+    if (Test-Path -LiteralPath $nativeFixture) { throw 'Native fixture directory collision.' }
+    $null = [IO.Directory]::CreateDirectory($nativeFixture)
+    $env:TEMP = $nativeFixture
+    $env:TMP = $nativeFixture
+    Write-Host "Native fixtures: $nativeFixture"
+}
 $outputRoot = if ($localSdkMode) { $runtimeInput.Build.runtimeRoot } else { Join-Path $repoRoot ".build\$Platform\$Configuration" }
 $executable = Join-Path $outputRoot 'RedPrism.exe'
 $hostTests = Join-Path $outputRoot 'HostTests.exe'
@@ -303,8 +332,16 @@ Import-Module (Join-Path $repoRoot 'Build/TestProcess.psm1') -Force
 $selfTestObservation = Wait-RedPrismTestProcess -Process $selfTest -StandardErrorPath $selfTestErr `
     -TerminalFailureLine 'Clipboard host work did not acknowledge within the bounded wait.' `
     -TimeoutMilliseconds ($SelfTestTimeoutSeconds * 1000)
+if ($selfTestObservation.Status -cne 'Exited') {
+    # Preserve the last phase markers in the runner log as well as the original files.
+    foreach ($stream in @($selfTestLog, $selfTestErr)) {
+        foreach ($line in (Get-Content -LiteralPath $stream -Tail 16 -ErrorAction SilentlyContinue)) {
+            Write-Host $line
+        }
+    }
+}
 if ($selfTestObservation.Status -ceq 'TerminalFailure') {
-    throw "RedPrism.exe --self-test --warp reported terminal clipboard acknowledgement failure but did not exit within the 5-second exit grace (PID $($selfTest.Id) was not terminated). Logs: $selfTestLog; $selfTestErr."
+    throw "RedPrism.exe --self-test --warp reported terminal clipboard acknowledgement failure but did not exit within the 5-second exit grace (PID $($selfTest.Id)). Logs: $selfTestLog; $selfTestErr."
 }
 if ($selfTestObservation.Status -cne 'Exited') {
     # AGENTS.md: never terminate a RedPrism.exe this script did not confirm is safe to close. Report the PID and
@@ -325,8 +362,21 @@ Write-Host "PASS hidden WARP self-test: $selfTestLog" -ForegroundColor Green
 }finally{
     if($null -ne $selfTest){
         if(-not $selfTest.HasExited){
-            Write-Warning "Owned hidden WARP process $($selfTest.Id) is still active; retain shared clipboard admission until it exits. The original failure and logs remain retained; no process is terminated."
-            $selfTest.WaitForExit()
+            try {
+                Import-Module (Join-Path $repoRoot '.ci-engine/Tools/Modules/Ci.Policy.psm1')
+                # Keep raw stack memory outside the normal test-run upload tree.
+                $stackRoot = Assert-CiContainedPath -Root $repoRoot -Path (Join-Path $repoRoot '.build/private-test-stacks')
+                $null = [IO.Directory]::CreateDirectory($stackRoot)
+                $stackPath = Join-Path $stackRoot ([guid]::NewGuid().ToString('N') + '.dmp')
+                Complete-RedPrismOwnedTestProcess -Process $selfTest -Executable $executable -StackPath $stackPath `
+                    -RecordPath (Join-Path $evidence.Path 'RedPrism.self-test.settlement.json')
+            }
+            catch {
+                Write-Warning "Could not settle owned WARP child $($selfTest.Id): $($_.Exception.Message)"
+            }
+            while (-not $selfTest.WaitForExit(5000)) {
+                Write-Warning "Retaining shared clipboard admission pending exact child exit (PID $($selfTest.Id))."
+            }
         }
         $selfTest.Dispose()
     }
@@ -614,6 +664,9 @@ $runPassed = $true
     $runFailure = $_
     throw
 } finally {
+    $env:TEMP = $previousTemp
+    $env:TMP = $previousTmp
+    $env:REDPRISM_PERF_ROOT = $previousPerfRoot
     try { Complete-TestRunEvidence -Run $evidence -Passed $runPassed }
     catch {
         if ($null -eq $runFailure) { throw }

@@ -224,6 +224,11 @@ void TestCommandLine() noexcept
     wchar_t* versionArgs[] = {const_cast<wchar_t*>(L"RedPrism.exe"), scanVersion};
     Expect(RedPrismScanCommandLine(versionArgs, 2).version && ! RedPrismScanCommandLine(versionArgs, 2).harnessMode, "cli.version-is-production-safe");
     Expect(RedPrismFindSwitch(L"--self-test") != nullptr, "cli.self-test");
+    const auto productionHelp = RedPrismFormatCommandLineHelp(false);
+    Expect(productionHelp.find(L"--self-test") == std::wstring::npos && productionHelp.find(L"--crash-probe") == std::wstring::npos &&
+               productionHelp.find(L"--capture") != std::wstring::npos && productionHelp.find(L"--screenshot") != std::wstring::npos &&
+               productionHelp.find(L"--bench") != std::wstring::npos && productionHelp.find(L"kernels-smoke") != std::wstring::npos,
+           "cli.production-help-lists-capture-and-benchmarks-without-test-modes");
     Expect(RedPrismFindSwitch(L"--capture") == &RedPrismSwitchInfo(RedPrismSwitch::Screenshot) &&
                RedPrismFindSwitch(L"--screenshot") == &RedPrismSwitchInfo(RedPrismSwitch::Screenshot),
            "cli.capture-aliases");
@@ -543,7 +548,7 @@ void TestCommandLine() noexcept
     Expect(! RedPrismParseCommandLine(missingBenchValue, 2, parsed, &error) && error != nullptr && std::wstring_view{error} == L"--bench",
            "cli.bench-needs-value");
 
-    const std::wstring help = RedPrismFormatCommandLineHelp();
+    const std::wstring help = RedPrismFormatCommandLineHelp(true);
     Expect(help.find(L"--warp") != std::wstring::npos && help.find(L"--self-test") != std::wstring::npos && help.find(L"--screenshot") != std::wstring::npos &&
                help.find(L"--dpi") != std::wstring::npos && help.find(L"--crash-probe-worker") != std::wstring::npos,
            "cli.help-text");
@@ -679,7 +684,7 @@ void TestStringTable() noexcept
         Expect(false, "strings.load-redprism-exe");
         return;
     }
-    constexpr std::array<UINT, 491> kIds{IDS_APP_TITLE,
+    constexpr std::array<UINT, 492> kIds{IDS_APP_TITLE,
                                          IDS_UNTITLED,
                                          IDS_DIRTY_MARK,
                                          IDS_STATUS_ZOOM,
@@ -1157,6 +1162,7 @@ void TestStringTable() noexcept
                                          IDS_UNIT_CENTIMETERS,
                                          IDS_A11Y_PALETTE_NAME,
                                          IDS_STATUS_BUSY,
+                                         IDS_SETTINGS_MIGRATION_DEFERRED,
                                          IDS_STATUS_QUEUED_STALE,
                                          IDS_A11Y_JOB_PROGRESS,
                                          IDS_KEY_CTRL,
@@ -1659,6 +1665,25 @@ void TestCrashDumps()
                ! std::filesystem::exists(root / L"pending.txt", error),
            "crash.pending-path-stays-in-owned-directory");
     Expect(! CrashDumps::WriteMiniDump(L"", nullptr, path, CrashDumps::kPathCapacity) && path[0] == 0, "crash.dump-needs-a-directory");
+    constexpr HRESULT tooLong = HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    const std::wstring oversized(CrashDumps::kPathCapacity + 16, L'x');
+    Expect(CrashDumps::ValidateCrashDirectory(oversized.c_str()) == tooLong && FAILED(CrashDumps::ValidateCrashDirectory(L"relative\\crashes")) &&
+               FAILED(CrashDumps::ValidateCrashDirectory(L"\\\\server\\share\\crashes")) &&
+               FAILED(CrashDumps::ValidateCrashDirectory((root.wstring() + L"\\..\\redirected").c_str())),
+           "crash.refuses-overlong-and-unsupported-config-before-arming");
+
+    // The writer uses an internal four-unit verbatim prefix and reserves 64 units for the report leaf.
+    constexpr auto maxDirectory = CrashDumps::kPathCapacity - 4 - 64;
+    std::wstring boundary       = root.wstring() + L"\\long";
+    while (boundary.size() + 120 < maxDirectory)
+        boundary += L"\\" + std::wstring(119, L'x');
+    boundary += L"\\" + std::wstring(maxDirectory - boundary.size() - 1, L'y');
+    const bool boundaryValid = boundary.size() == maxDirectory && SUCCEEDED(CrashDumps::ValidateCrashDirectory(boundary.c_str())) &&
+                               CrashDumps::ValidateCrashDirectory((boundary + L"z").c_str()) == tooLong;
+    Expect(boundaryValid && CrashDumps::WriteMiniDump(boundary.c_str(), nullptr, path, CrashDumps::kPathCapacity) &&
+               std::wstring_view{path}.starts_with(L"\\\\?\\") && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES &&
+               CrashDumps::RecordPending(boundary.c_str(), path) && CrashDumps::TakePending(boundary) == std::wstring{path},
+           "crash.longest-supported-directory-publishes-and-claims-marker");
 }
 
 // ── Localization (C14) ────────────────────────────────────────
@@ -1696,7 +1721,7 @@ void TestLocalization()
                Localization::SatelliteCandidates(L"C:\\App", L"", {L"en-GB", L"fr-FR"}) == britishFirst &&
                Localization::SatelliteCandidates(L"C:\\App", L"de", {L"en-US", L"fr-FR"}).size() == 6,
            "locale.english-ends-the-candidates");
-    Expect(Localization::LoadSatelliteModule({L"C:\\App\\Lang\\RedPrism-zz.dll"}) == nullptr, "locale.missing-satellite");
+    Expect(Localization::LoadSatelliteModule(L"C:\\App", L"zz", {}) == nullptr, "locale.missing-satellite");
     Expect(! Localization::SystemUiLanguages().empty() && ! Localization::ExecutableDirectory().empty(), "locale.system-languages");
     std::wstring path(MAX_PATH, L'\0');
     path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
@@ -1707,6 +1732,40 @@ void TestLocalization()
     {
         Expect(false, "locale.load-redprism-exe");
         return;
+    }
+    const auto longTag    = std::wstring(L"de-x-") + std::wstring(54, L'a');
+    const auto localeRoot = std::filesystem::path(CrashDumps::HarnessDirectory()) / L"locale";
+    const auto canonical  = localeRoot / L"Lang" / (L"RedPrism-" + longTag + L".dll");
+    const auto legacy     = localeRoot / L"Languages" / longTag / L"RedPrism.resources.dll";
+    std::error_code fileError;
+    bool fixtures = localeRoot.is_absolute() && std::filesystem::create_directories(canonical.parent_path(), fileError) &&
+                    std::filesystem::create_directories(legacy.parent_path(), fileError) && std::filesystem::copy_file(path, canonical, fileError);
+    Expect(fixtures, "locale.owned-module-fixtures");
+    if (fixtures)
+    {
+        auto checkModule = [&]()
+        {
+            wil::unique_hmodule module{Localization::LoadSatelliteModule(localeRoot.native(), longTag, {})};
+            return module && LoadEmbeddedStringResource(module.get(), IDS_APP_TITLE) == LoadEmbeddedStringResource(exe.get(), IDS_APP_TITLE);
+        };
+        Expect(checkModule(), "locale.loads-long-tag-from-canonical-layout-as-resources");
+        std::filesystem::rename(canonical, legacy, fileError);
+        Expect(! fileError && checkModule(), "locale.loads-legacy-layout-and-allows-update-after-release");
+        Expect(Localization::LoadSatelliteModule(localeRoot.native(), L"missing", {}) == nullptr &&
+                   ! LoadEmbeddedStringResource(exe.get(), IDS_APP_TITLE).empty(),
+               "locale.unavailable-satellite-keeps-embedded-resources");
+        if (CreateSymbolicLinkW(canonical.c_str(), legacy.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE))
+        {
+            Expect(Localization::LoadSatelliteModule(localeRoot.native(), L"de-x-" + std::wstring(53, L'a'), {}) == nullptr,
+                   "locale.unmatched-tag-does-not-search-the-installation");
+            const auto misplaced = localeRoot / L"Languages" / L"outside-slot.dll";
+            std::filesystem::rename(legacy, misplaced, fileError);
+            (void)DeleteFileW(canonical.c_str()); // Exact symbolic-link fixture, never its target.
+            const bool replaced = ! fileError && CreateSymbolicLinkW(canonical.c_str(), misplaced.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+            Expect(replaced && Localization::LoadSatelliteModule(localeRoot.native(), longTag, {}) == nullptr, "locale.refuses-reparse-satellite");
+        }
+        else
+            std::puts("SKIP locale.reparse-satellite (file symbolic links unavailable)");
     }
     // The satellite answers nullptr-module loads (HostTests.exe has no table of its own); an explicit module ignores
     // it; without a satellite the process's own (empty) table answers.

@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RedPrism settings",
+  "description": "Authored settings. The application also reads JSON5, defaults invalid optional fields and preserves unknown data.",
+  "type": "object",
+  "required": [
+    "schema"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional association pointing the editor to this settings schema."
+    },
+    "schema": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647,
+      "default": 1
+    },
+    "theme": {
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ],
+      "default": "system"
+    },
+    "language": {
+      "type": "string",
+      "maxLength": 84,
+      "pattern": "^(?:|[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)(?![\\s\\S])",
+      "not": {
+        "minLength": 1,
+        "maxLength": 1
+      },
+      "default": "",
+      "description": "Windows locale tag, or empty to follow the Windows display language."
+    },
+    "layersPanelWidth": {
+      "type": "number",
+      "minimum": 100,
+      "maximum": 2000,
+      "default": 240,
+      "description": "Width in DIP. The chrome applies its own narrower range."
+    },
+    "sampleRing": {
+      "type": "boolean",
+      "default": true
+    },
+    "jpegQuality": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0.8
+    },
+    "window": {
+      "type": "object",
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "x": {
+          "type": "integer",
+          "minimum": -32767,
+          "maximum": 32767
+        },
+        "y": {
+          "type": "integer",
+          "minimum": -32767,
+          "maximum": 32767
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 32767
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 150,
+          "maximum": 32767
+        },
+        "maximized": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "shortcuts": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/shortcut"
+      }
+    }
+  },
+  "$defs": {
+    "shortcut": {
+      "type": "object",
+      "required": [
+        "commandId"
+      ],
+      "additionalProperties": true,
+      "oneOf": [
+        {
+          "required": [
+            "vk"
+          ],
+          "not": {
+            "required": [
+              "keyPosition"
+            ]
+          }
+        },
+        {
+          "required": [
+            "keyPosition"
+          ],
+          "not": {
+            "required": [
+              "vk"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "commandId": {
+          "type": "string",
+          "minLength": 5,
+          "pattern": "^cmd/"
+        },
+        "vk": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9]|[fF](?:0?[1-9]|1[0-9]|2[0-4])|[vV][kK]_[0-9A-Fa-f]{2}|[bB][aA][cC][kK][sS][pP][aA][cC][eE]|[tT][aA][bB]|[eE][nN][tT][eE][rR]|[rR][eE][tT][uU][rR][nN]|[sS][pP][aA][cC][eE]|[pP][aA][gG][eE][uU][pP]|[pP][aA][gG][eE][dD][oO][wW][nN]|[eE][nN][dD]|[hH][oO][mM][eE]|[lL][eE][fF][tT]|[uU][pP]|[rR][iI][gG][hH][tT]|[dD][oO][wW][nN]|[iI][nN][sS][eE][rR][tT]|[dD][eE][lL][eE][tT][eE]|[eE][sS][cC][aA][pP][eE]|[nN][uU][mM][pP][aA][dD][pP][lL][uU][sS]|[nN][uU][mM][pP][aA][dD][mM][iI][nN][uU][sS])(?![\\s\\S])"
+        },
+        "keyPosition": {
+          "type": "string",
+          "pattern": "^(?:[nN][uU][mM][bB][eE][rR][rR][oO][wW][mM][iI][nN][uU][sS]|[nN][uU][mM][bB][eE][rR][rR][oO][wW][pP][lL][uU][sS]|[bB][rR][aA][cC][kK][eE][tT][lL][eE][fF][tT]|[bB][rR][aA][cC][kK][eE][tT][rR][iI][gG][hH][tT])(?![\\s\\S])"
+        },
+        "ctrl": {
+          "type": "boolean",
+          "default": false
+        },
+        "alt": {
+          "type": "boolean",
+          "default": false
+        },
+        "shift": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    }
+  }
+}

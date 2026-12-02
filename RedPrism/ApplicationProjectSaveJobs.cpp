@@ -209,9 +209,9 @@ public:
                               context.cancellation,
                               observer,
                               faultPolicy,
-                              _acceptedArchiveShape == true ? &_target : nullptr,
+                              _archive ? &_target : nullptr,
                               &_publishedArchiveVersion,
-                              _acceptedArchiveShape == false ? &_acceptedFolder : nullptr,
+                              ! _archive ? &_acceptedFolder : nullptr,
                               &_publishedFolderVersion);
         if (_gate && _gate->holdRecoveryReaderForTest)
         {
@@ -340,6 +340,11 @@ HRESULT Application::StartProjectSave() noexcept
         return HRESULT_FROM_WIN32(GetLastError());
     if (units >= resolved.size() || units > kMaxProjectOutputPathUnits)
         return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    const bool currentFolder = ! _documentIsArchive && ! _documentPath.empty() &&
+                               CompareStringOrdinal(_documentPath.c_str(), -1, path->data(), static_cast<int>(path->size()), TRUE) == CSTR_EQUAL;
+    if (currentFolder && ! _documentFolderVersion)
+        return kOutputVersionConflict;
+
     const auto ordinal = _activeHostRequest->ordinal;
     _projectSaveStamp  = _historyWork.Begin(_session.DocumentSerial(), ordinal, HistoryWorkKind::Commit);
     if (! _projectSaveStamp && _hostFinishedStamp && _hostFinishedStamp->ordinal == ordinal)
@@ -362,8 +367,6 @@ HRESULT Application::StartProjectSave() noexcept
             {
                 CanvasDocument snapshot = _session.Document().value();
                 snapshot.selection.reset(); // selection is not a project manifest field
-                const bool currentFolder = ! _documentIsArchive && ! _documentPath.empty() &&
-                                           CompareStringOrdinal(_documentPath.c_str(), -1, path->data(), static_cast<int>(path->size()), TRUE) == CSTR_EQUAL;
                 std::optional<bool> acceptedArchiveShape;
                 if (guardedFile || currentFolder)
                     acceptedArchiveShape = guardedFile;
@@ -420,7 +423,8 @@ int Application::RunProjectSaveSelfTest() noexcept
         PendingOpacity,
         Admission,
         PathBudget,
-        GuardedFolderConflict
+        GuardedFolderConflict,
+        DistinctExistingFolder
     };
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
@@ -518,7 +522,8 @@ int Application::RunProjectSaveSelfTest() noexcept
                             Mode::PendingOpacity,
                             Mode::Admission,
                             Mode::PathBudget,
-                            Mode::GuardedFolderConflict})
+                            Mode::GuardedFolderConflict,
+                            Mode::DistinctExistingFolder})
     {
         // CreateDocument records the previous document in Undo. Explicitly close this independent fixture
         // first: its metadata output remains correctly charged while document/history/display readers exist.
@@ -546,14 +551,16 @@ int Application::RunProjectSaveSelfTest() noexcept
         const auto id = InsertPaintedLayer(_session, L"Save snapshot", 2, 1, {}, 0, 0xFF404040);
         const std::wstring output =
             mode == Mode::PathBudget ? L"C:\\" + std::wstring(32635, L'a') : (root / (std::to_wstring(static_cast<unsigned int>(mode)) + L".prism")).wstring();
-        const bool close           = mode == Mode::CancelClosePublished;
-        const bool guardedConflict = mode == Mode::GuardedFolderConflict;
+        const bool close            = mode == Mode::CancelClosePublished;
+        const bool guardedConflict  = mode == Mode::GuardedFolderConflict;
+        const bool distinct         = mode == Mode::DistinctExistingFolder;
+        const bool existingConflict = guardedConflict || distinct;
         std::optional<ProjectFolderVersion> externalVersion;
         _documentPath      = close || guardedConflict ? output : L"before-save.prism";
         _documentIsArchive = close;
         _documentArchiveVersion.reset();
         _documentFolderVersion.reset();
-        if (close || guardedConflict)
+        if (close || existingConflict)
         {
             const auto& baseline = _session.Document().value();
             if (SaveProject(output.c_str(), baseline, id, close) != ProjectIoStatus::Ok)
@@ -561,8 +568,13 @@ int Application::RunProjectSaveSelfTest() noexcept
             const auto opened = LoadProject(output.c_str());
             if (opened.status != ProjectIoStatus::Ok || (close ? ! opened.archiveVersion : ! opened.folderVersion))
                 return 5;
-            _documentArchiveVersion = opened.archiveVersion;
-            _documentFolderVersion  = opened.folderVersion;
+            if (distinct)
+                externalVersion = opened.folderVersion;
+            else
+            {
+                _documentArchiveVersion = opened.archiveVersion;
+                _documentFolderVersion  = opened.folderVersion;
+            }
             if (guardedConflict)
             {
                 if (SaveProject(output.c_str(), baseline, id, false) != ProjectIoStatus::Ok)
@@ -616,7 +628,7 @@ int Application::RunProjectSaveSelfTest() noexcept
         const bool cancelled = mode == Mode::CancelBefore || mode == Mode::CancelPublished || close;
         const auto expected  = mode == Mode::Stale ? HostOutcome::Stale
                                : cancelled         ? HostOutcome::Cancelled
-                               : mode == Mode::Failure || mode == Mode::Allocation || mode == Mode::Admission || mode == Mode::PathBudget || guardedConflict
+                               : mode == Mode::Failure || mode == Mode::Allocation || mode == Mode::Admission || mode == Mode::PathBudget || existingConflict
                                    ? HostOutcome::Failed
                                    : HostOutcome::Succeeded;
         const bool accountingSettled =
@@ -631,7 +643,7 @@ int Application::RunProjectSaveSelfTest() noexcept
         if (cancelled)
             correct = correct && state.cancelPending;
         const bool published = mode != Mode::CancelBefore && mode != Mode::Failure && mode != Mode::Allocation && mode != Mode::Admission &&
-                               mode != Mode::PathBudget && ! guardedConflict;
+                               mode != Mode::PathBudget && ! existingConflict;
         if (published)
         {
             const auto loaded = LoadProject(output.c_str());
@@ -640,11 +652,12 @@ int Application::RunProjectSaveSelfTest() noexcept
                                 loaded.document.layers.front().asset->image.Data()[0] == 191 && loaded.document.layers.front().asset->image.Data()[1] == 191 &&
                                 loaded.document.layers.front().asset->image.Data()[2] == 191 && loaded.document.layers.front().asset->image.Data()[3] == 255;
         }
-        else if (guardedConflict)
+        else if (existingConflict)
         {
             const auto current = LoadProject(output.c_str());
-            correct            = correct && current.status == ProjectIoStatus::Ok && current.folderVersion == externalVersion && _documentPath == output &&
-                                 _session.history.CurrentRevision() == revision && _session.history.IsModified();
+            correct = correct && current.status == ProjectIoStatus::Ok && current.folderVersion == externalVersion && ! current.archive &&
+                      (distinct ? _documentPath == L"before-save.prism" : _documentPath == output) && _session.history.CurrentRevision() == revision &&
+                      _session.history.IsModified();
         }
         else
             correct = correct && GetFileAttributesW(output.c_str()) == INVALID_FILE_ATTRIBUTES && _documentPath == L"before-save.prism" &&
@@ -673,7 +686,7 @@ int Application::RunProjectSaveSelfTest() noexcept
                       actual.error == static_cast<std::int32_t>(mode == Mode::Failure      ? E_ACCESSDENIED
                                                                 : mode == Mode::PathBudget ? HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE)
                                                                                            : E_OUTOFMEMORY);
-        else if (guardedConflict)
+        else if (existingConflict)
             correct = correct && _errorsShown == errors + 1 && _lastErrorId == IDS_ERROR_PROJECT_SAVE_CONFLICT &&
                       actual.error == static_cast<std::int32_t>(kOutputVersionConflict);
         else

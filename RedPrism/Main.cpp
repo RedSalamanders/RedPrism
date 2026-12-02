@@ -103,6 +103,7 @@ void EmitCommandLineText(const std::wstring& text, bool error, bool quiet) noexc
     MessageBoxW(nullptr, text.c_str(), caption.c_str(), static_cast<UINT>(MB_OK | (error ? MB_ICONERROR : MB_ICONINFORMATION)));
 }
 
+#if defined(ENABLE_TESTS)
 int RunWorkerCrashProbe() noexcept
 {
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
@@ -149,6 +150,7 @@ int RunWorkerCrashProbe() noexcept
     (void)WaitForSingleObject(GetCurrentProcess(), 15000);
     ExitProcess(1);
 }
+#endif
 
 int RunApplication(HINSTANCE instance, int showCommand) noexcept
 {
@@ -165,7 +167,12 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
     const bool selfTest                           = commandLineScan.selfTest;
     if (commandLineScan.help)
     {
-        EmitCommandLineText(RedPrismFormatCommandLineHelp(), false, selfTest);
+#if defined(ENABLE_TESTS)
+        constexpr bool includeTestSwitches = true;
+#else
+        constexpr bool includeTestSwitches = false;
+#endif
+        EmitCommandLineText(RedPrismFormatCommandLineHelp(includeTestSwitches), false, selfTest);
         return 0;
     }
     if (const wchar_t* unknown = RedPrismFindUnknownArgument(arguments.get(), argumentCount))
@@ -239,6 +246,7 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
         EmitCommandLineText(FormatStringResource(nullptr, messageId, KernelIsaName(parsed.isa)) + L"\n", true, quiet);
         return 2;
     }
+#if defined(ENABLE_TESTS)
     if (parsed.crashProbeDirectory != nullptr)
     {
         if (parsed.crashProbeWorker)
@@ -247,6 +255,7 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
         }
         CrashDumps::RaiseProbeCrash();
     }
+#endif
 
 #if defined(_DEBUG)
     if (harness)
@@ -265,7 +274,21 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
     // Declared before Application: its explicit Shutdown and destruction precede CoUninitialize (RF-710).
     // Armed only when this call actually initialized COM
     // (RPC_E_CHANGED_MODE means something else already did, and only that owner may uninitialize it).
+#if defined(ENABLE_TESTS)
+    const auto traceComExit = wil::scope_exit([enabled = parsed.selfTest && SUCCEEDED(com)]() noexcept
+    {
+        if (enabled)
+            std::puts("END self-test.CoUninitialize");
+    });
+#endif
     wil::unique_couninitialize_call comScope{SUCCEEDED(com)};
+#if defined(ENABLE_TESTS)
+    const auto traceComRundown = wil::scope_exit([enabled = parsed.selfTest && SUCCEEDED(com)]() noexcept
+    {
+        if (enabled)
+            std::puts("BEGIN self-test.CoUninitialize");
+    });
+#endif
 
     const bool forceWarp = parsed.warp || parsed.selfTest;
 #if defined(ENABLE_TESTS)
@@ -481,6 +504,7 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
     AppSettings settings;
     std::wstring settingsPath;
     std::optional<FileOutputTarget> settingsTarget;
+    std::optional<FileOutputTarget> deferredLegacy;
     wil::unique_hmodule satellite;
     const auto shutdown = wil::scope_exit([&]() noexcept
     {
@@ -499,6 +523,9 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
             SettingsLoadResult loaded = SettingsStore::LoadCold(settingsPath);
             settings                  = std::move(loaded.settings);
             settingsTarget            = std::move(loaded.acceptedTarget);
+            deferredLegacy            = std::move(loaded.deferredLegacyTarget);
+            if (loaded.status == SettingsLoadStatus::MigrationDeferred)
+                OutputDebugStringW(L"Legacy settings are active. Canonical settings migration is deferred.\n");
             if (loaded.status == SettingsLoadStatus::Invalid)
             {
                 OutputDebugStringW(loaded.templateWritten ? L"The invalid settings were backed up and the template was saved.\n"
@@ -509,11 +536,10 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
                 OutputDebugStringW(L"The settings file uses an unsupported document shape. RedPrism is using defaults.\n");
             }
         }
-        satellite.reset(Localization::LoadSatelliteModule(
-            Localization::SatelliteCandidates(Localization::ExecutableDirectory(), settings.language, Localization::SystemUiLanguages())));
+        satellite.reset(Localization::LoadSatelliteModule(Localization::ExecutableDirectory(), settings.language, Localization::SystemUiLanguages()));
         SetStringResourceSatellite(satellite.get());
     }
-    application->UseSettings(std::move(settingsPath), settings, std::move(settingsTarget));
+    application->UseSettings(std::move(settingsPath), settings, std::move(settingsTarget), std::move(deferredLegacy));
 
     const HRESULT processing = application->InitializeProcessing();
     if (! harness && SUCCEEDED(processing))

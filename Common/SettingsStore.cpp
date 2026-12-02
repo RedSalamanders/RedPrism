@@ -2,6 +2,7 @@
 
 #include "GuardedFileCommit.h"
 #include "JsonRead.h"
+#include "Localization.h"
 #include "Utf8.h"
 #include "Win32FilePath.h"
 
@@ -49,25 +50,6 @@ constexpr yyjson_read_flag kReadFlags = YYJSON_READ_JSON5 | YYJSON_READ_ALLOW_BO
         return std::nullopt;
     }
     return schema;
-}
-
-// A BCP-47 tag as Windows spells it: letters, digits and hyphens, 2 to 35 characters, no hyphen at an end.
-[[nodiscard]] bool LanguageTagIsPlausible(std::string_view tag) noexcept
-{
-    if (tag.size() < 2 || tag.size() > 35 || tag.front() == '-' || tag.back() == '-')
-    {
-        return false;
-    }
-    for (const char ch : tag)
-    {
-        const bool letter = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
-        const bool digit  = ch >= '0' && ch <= '9';
-        if (! letter && ! digit && ch != '-')
-        {
-            return false;
-        }
-    }
-    return true;
 }
 
 // One `shortcuts` entry: an object with a `commandId` starting with `cmd/`, optional boolean `ctrl`, `alt` and
@@ -248,14 +230,10 @@ std::wstring BackupPathFor(const std::wstring& path)
 {
     SYSTEMTIME time{};
     GetLocalTime(&time);
-    return path + std::format(L".invalid-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}",
-                              time.wYear,
-                              time.wMonth,
-                              time.wDay,
-                              time.wHour,
-                              time.wMinute,
-                              time.wSecond,
-                              time.wMilliseconds);
+    const auto suffix = std::format(
+        L".invalid-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond, time.wMilliseconds);
+    std::wstring backup;
+    return SUCCEEDED(Win32FilePath::SiblingWithSuffix(path, suffix, backup)) ? backup : std::wstring{};
 }
 
 namespace
@@ -289,7 +267,7 @@ struct ParsedSettingsDocument
     {
         settings.theme = ThemeFrom(theme);
     }
-    if (std::string language; JsonRead::ReadString(root, "language", language, true) && LanguageTagIsPlausible(language))
+    if (std::string language; JsonRead::ReadString(root, "language", language, true) && Localization::IsLanguageTag(std::string_view{language}))
     {
         settings.language = Utf8ToWide(language);
     }
@@ -352,6 +330,8 @@ std::string Serialize(const AppSettings& settings, std::string_view existingJson
             if (const std::optional<int> existingSchema = SchemaOf(existingRoot); existingSchema.has_value())
             {
                 doc.reset(yyjson_doc_mut_copy(existing.get(), nullptr));
+                if (! doc)
+                    return {}; // Keep the accepted file if its unknown data cannot be copied.
                 schema            = std::max(schema, existingSchema.value());
                 existingShortcuts = yyjson_obj_get(existingRoot, "shortcuts");
             }
@@ -531,7 +511,10 @@ namespace
     return target.acceptedVersion && ReadBytes(target.path, bytes, nullptr, &loaded) && loaded == *target.acceptedVersion;
 }
 
-[[nodiscard]] HRESULT WriteAcceptedBytes(const FileOutputTarget& target, std::string_view bytes, std::optional<FileOutputTarget>* published = nullptr)
+[[nodiscard]] HRESULT WriteAcceptedBytes(const FileOutputTarget& target,
+                                         std::string_view bytes,
+                                         std::optional<FileOutputTarget>* published = nullptr,
+                                         FileOutputPublishPolicy policy             = {})
 {
     if (bytes.size() > kMaxFileBytes || target.path.empty() || ! EnsureDirectoryFor(target.path))
         return E_FAIL;
@@ -561,7 +544,7 @@ namespace
     std::optional<FileOutputTarget> snapshot;
     if (published)
         snapshot = FileOutputTarget{target.path, std::nullopt};
-    const HRESULT result = PublishFileOutput(file.get(), target);
+    const HRESULT result = PublishFileOutput(file.get(), target, {}, policy);
     if (FAILED(result))
         return result;
     discard.release();
@@ -580,20 +563,22 @@ namespace
 [[nodiscard]] HRESULT BackUpAcceptedBytes(const FileOutputTarget& target, std::string_view bytes, std::wstring* backupPath)
 {
     FileOutputTarget backup{BackupPathFor(target.path), std::nullopt};
+    if (backup.path.empty())
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
     const HRESULT result = WriteAcceptedBytes(backup, bytes);
     if (SUCCEEDED(result) && backupPath)
         *backupPath = std::move(backup.path);
     return result;
 }
-[[nodiscard]] std::optional<SettingsLoadResult> MigrateLegacySettings(const FileOutputTarget& destination)
+[[nodiscard]] std::optional<SettingsLoadResult> MigrateLegacySettings(const FileOutputTarget& destination, FileOutputPublishPolicy policy)
 {
     const auto separator         = destination.path.find_last_of(L"\\/");
     const auto leafStart         = separator == std::wstring::npos ? 0 : separator + 1;
     const std::wstring_view leaf = std::wstring_view{destination.path}.substr(leafStart);
     const wchar_t* legacyName    = nullptr;
-    if (leaf == FileName(false))
+    if (CompareStringOrdinal(leaf.data(), static_cast<int>(leaf.size()), FileName(false), -1, TRUE) == CSTR_EQUAL)
         legacyName = L"settings.json";
-    else if (leaf == FileName(true))
+    else if (CompareStringOrdinal(leaf.data(), static_cast<int>(leaf.size()), FileName(true), -1, TRUE) == CSTR_EQUAL)
         legacyName = L"settings.debug.json";
     else
         return std::nullopt;
@@ -620,17 +605,22 @@ namespace
         return std::nullopt;
 
     result.settings = std::move(*settings);
-    if (FAILED(WriteAcceptedBytes(destination, bytes, &result.acceptedTarget)))
+    if (FAILED(WriteAcceptedBytes(destination, bytes, &result.acceptedTarget, policy)) || ! result.acceptedTarget)
     {
         // Creation is exclusive. If another process published a valid file, load its version and leave its bytes alone.
         if (auto current = LoadLive(destination.path, &result.acceptedTarget))
             result.settings = std::move(*current);
+        else
+        {
+            result.status               = SettingsLoadStatus::MigrationDeferred;
+            result.deferredLegacyTarget = std::move(legacy);
+        }
     }
     return result;
 }
 } // namespace
 
-SettingsLoadResult LoadCold(const std::wstring& path)
+SettingsLoadResult LoadCold(const std::wstring& path, FileOutputPublishPolicy migrationPolicy)
 {
     SettingsLoadResult result;
     FileOutputTarget target;
@@ -641,7 +631,7 @@ SettingsLoadResult LoadCold(const std::wstring& path)
     }
     if (! target.acceptedVersion)
     {
-        if (auto migrated = MigrateLegacySettings(target))
+        if (auto migrated = MigrateLegacySettings(target, migrationPolicy))
             return std::move(*migrated);
 
         result.status          = SettingsLoadStatus::Missing;
@@ -705,6 +695,22 @@ HRESULT SaveAccepted(const FileOutputTarget& target, const AppSettings& settings
     }
     const std::string text = Serialize(settings, merge);
     return text.empty() ? E_FAIL : WriteAcceptedBytes(target, text, published);
+}
+
+HRESULT SaveDeferredMigration(const std::wstring& path, const FileOutputTarget& legacy, const AppSettings& settings, std::optional<FileOutputTarget>* published)
+{
+    FileOutputTarget destination;
+    const HRESULT observation = ObserveFileOutputTarget(path.c_str(), destination);
+    if (FAILED(observation))
+        return observation;
+    if (destination.acceptedVersion)
+        return kOutputVersionConflict;
+
+    std::string existing;
+    if (! legacy.acceptedVersion || ! ReadAcceptedBytes(legacy, existing) || ! Parse(existing))
+        return kOutputVersionConflict;
+    const std::string text = Serialize(settings, existing);
+    return text.empty() ? E_FAIL : WriteAcceptedBytes(destination, text, published);
 }
 
 bool Save(const std::wstring& path, const AppSettings& settings, std::wstring* backupPath)

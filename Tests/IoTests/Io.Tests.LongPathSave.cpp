@@ -123,21 +123,11 @@ void Expect(bool condition, const char* label) noexcept
     return result;
 }
 
-// Exact MAX_PATH boundary cases need a short base even when the full suite's TEMP is long.
-// Walk only the directory spelling; create and remove exclusively uniquely named children of this base.
+// Exact boundary cases need a short base within this run's own fixture directory.
 [[nodiscard]] std::wstring BoundaryTempRoot()
 {
-    std::wstring root = TempRoot();
-    while (root.size() > 80)
-    {
-        if (root.back() == L'\\')
-            root.pop_back();
-        const auto separator = root.find_last_of(L'\\');
-        if (separator == std::wstring::npos || separator < 2)
-            return {};
-        root.resize(separator + 1);
-    }
-    return root;
+    auto root = TempRoot();
+    return root.size() <= 80 ? std::move(root) : std::wstring{};
 }
 
 void TestActualTempEnvironment()
@@ -846,7 +836,7 @@ void RunR6ProjectRoute(const R6Route& route, std::size_t leafLength, std::wstrin
     if (route.folderProject)
     {
         std::wstring backupApi;
-        const std::wstring backup = destination + L".old";
+        const std::wstring backup = destination + L".rpb";
         backupAbsent              = SUCCEEDED(Win32FilePath::Prepare(backup.c_str(), Win32FilePath::Use::Directory, backupApi)) &&
                                     GetFileAttributesW(backupApi.c_str()) == INVALID_FILE_ATTRIBUTES;
     }
@@ -915,24 +905,10 @@ void RunR6ImageRoute(const R6Route& route, std::size_t leafLength, std::wstring_
 
 void TestLongLeafSaveRoutes()
 {
-    std::wstring selected = TempRoot();
-    while (! selected.empty() && selected.back() == L'\\')
-        selected.pop_back();
-    std::wstring ancestor = selected;
-    while (ancestor.size() > 40)
-    {
-        const std::size_t separator = ancestor.find_last_of(L'\\');
-        if (separator == std::wstring::npos || separator < 2)
-        {
-            ancestor.clear();
-            break;
-        }
-        ancestor.resize(separator);
-    }
-    const std::wstring parent = ancestor.empty() ? std::wstring{} : ancestor + L"\\L6-" + Guid::Generate().ToString();
-    const bool parentSpelling = ! selected.empty() && ! ancestor.empty() && selected.starts_with(ancestor) &&
-                                (selected.size() == ancestor.size() || selected[ancestor.size()] == L'\\') && parent.size() <= 80;
-    const bool madeParent     = parentSpelling && MakeDirectory(parent);
+    const std::wstring selected = BoundaryTempRoot();
+    const std::wstring parent   = selected.empty() ? std::wstring{} : selected + L"L6-" + Guid::Generate().ToString();
+    const bool parentSpelling   = ! parent.empty() && parent.size() <= 80;
+    const bool madeParent       = parentSpelling && MakeDirectory(parent);
     std::array<wchar_t, 64> fileSystem{};
     DWORD maximumComponent = 0;
     const auto volumeRoot  = std::make_unique<std::array<wchar_t, 32768>>();

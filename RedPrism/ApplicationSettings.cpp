@@ -1,4 +1,6 @@
 #include "Application.h"
+#include "CrashDumps.h"
+#include <system_error>
 
 #include "ChromeHost.h"
 #include "GuardedFileCommit.h"
@@ -73,12 +75,16 @@ void CountNamedElements(IRawElementProviderFragment* fragment, int& named, int& 
 }
 } // namespace
 
-void Application::UseSettings(std::wstring path, const AppSettings& settings, std::optional<FileOutputTarget> acceptedTarget) noexcept
+void Application::UseSettings(std::wstring path,
+                              const AppSettings& settings,
+                              std::optional<FileOutputTarget> acceptedTarget,
+                              std::optional<FileOutputTarget> deferredLegacy) noexcept
 {
     StopSettingsWatch();
-    _settingsPath        = std::move(path);
-    _settingsFileTarget  = std::move(acceptedTarget);
-    _settingsSeenVersion = _settingsFileTarget ? _settingsFileTarget->acceptedVersion : std::nullopt;
+    _settingsPath           = std::move(path);
+    _settingsFileTarget     = std::move(acceptedTarget);
+    _settingsDeferredLegacy = std::move(deferredLegacy);
+    _settingsSeenVersion    = _settingsFileTarget ? _settingsFileTarget->acceptedVersion : std::nullopt;
     ApplySettings(settings);
     if (_window && ! _settingsPath.empty() && ! StartSettingsWatch())
     {
@@ -141,6 +147,7 @@ bool Application::StartSettingsWatch() noexcept
         const HANDLE stop       = _settingsWatchStop.get();
         _settingsWatchThread    = std::jthread([this, owner, generation, stop, directory = std::move(directory), change = std::move(change)]() mutable noexcept
         {
+            CrashDumps::InstallWorkerTerminateHandler();
             const auto postChange = [this, owner, generation]() noexcept
             {
                 if (! _settingsWatchPending.exchange(true, std::memory_order_acq_rel) && ! PostMessageW(owner, kSettingsChangedMessage, generation, 0))
@@ -179,7 +186,7 @@ bool Application::StartSettingsWatch() noexcept
         });
         return true;
     }
-    catch (...)
+    catch (const std::system_error&)
     {
         StopSettingsWatch();
         return false;
@@ -214,6 +221,7 @@ void Application::ReloadSettingsIfChanged() noexcept
         return;
     }
     _settingsFileTarget = std::move(acceptedTarget);
+    _settingsDeferredLegacy.reset();
     if (_settingsFileTarget && _settingsFileTarget->acceptedVersion)
         _settingsSeenVersion = _settingsFileTarget->acceptedVersion;
     if (*live != _settings)
@@ -245,16 +253,18 @@ void Application::SaveSettings() noexcept
     {
         _settings.layersPanelWidth = _chrome->LayersWidthDip();
     }
-    if (! _settingsFileTarget)
+    if (! _settingsFileTarget && ! _settingsDeferredLegacy)
     {
         OutputDebugStringW(L"Settings save deferred because the current file version could not be accepted.\n");
         return;
     }
     std::optional<FileOutputTarget> published;
-    const HRESULT saved = SettingsStore::SaveAccepted(*_settingsFileTarget, _settings, &published);
+    const HRESULT saved = _settingsDeferredLegacy ? SettingsStore::SaveDeferredMigration(_settingsPath, _settingsDeferredLegacy.value(), _settings, &published)
+                                                  : SettingsStore::SaveAccepted(_settingsFileTarget.value(), _settings, &published);
     if (SUCCEEDED(saved))
     {
-        _settingsFileTarget  = std::move(published);
+        _settingsFileTarget = std::move(published);
+        _settingsDeferredLegacy.reset();
         _settingsSeenVersion = _settingsFileTarget ? _settingsFileTarget->acceptedVersion : std::nullopt;
     }
     else if (saved == kOutputVersionConflict)
@@ -270,6 +280,14 @@ int Application::RunProductHardeningSelfTest() noexcept
         SelfTestFailure(L"The product-hardening self-test needs the chrome and the window.\n");
         return 5;
     }
+    const auto busy = FormatPostedNotice(IDS_STATUS_BUSY, 0);
+    if (busy != L"An operation is already in progress.")
+    {
+        SelfTestFailure(L"The posted Busy notice did not resolve to the no-argument resource.\n");
+        return 5;
+    }
+    std::puts("PASS product-hardening.posted-busy-has-no-placeholder");
+
     // Chrome geometry: the File menu's flyout anchors under its item on screen, and a floating card is chrome, not
     // canvas, while the hole beside it is canvas.
     RECT client{};

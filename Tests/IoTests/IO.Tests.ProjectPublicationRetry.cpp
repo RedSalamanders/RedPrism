@@ -202,7 +202,8 @@ void RunCase(const std::filesystem::path& root, bool replacement, Mode mode)
     EditDocumentFixture(original, [&](DocumentFixture& fixture) { fixture.layers.push_back(layer); });
     Tree before;
     Tree earlierBackup;
-    const auto backup = destination.wstring() + L".old";
+    const auto backup       = destination.wstring() + L".rpb\\project";
+    const auto legacyBackup = destination.wstring() + L".old";
     if (replacement)
     {
         const bool prepared = SaveProject(destination.c_str(), original, layer.id, false) == ProjectIoStatus::Ok;
@@ -214,11 +215,11 @@ void RunCase(const std::filesystem::path& root, bool replacement, Mode mode)
         {
             auto older                = original;
             older.resolution          = 96;
-            const bool backupPrepared = SaveProject(backup.c_str(), older, layer.id, false) == ProjectIoStatus::Ok;
+            const bool backupPrepared = SaveProject(legacyBackup.c_str(), older, layer.id, false) == ProjectIoStatus::Ok;
             Expect(backupPrepared, "distinct-earlier-backup-published", replacement, modeNumber);
             if (! backupPrepared)
                 return;
-            earlierBackup = Snapshot(backup);
+            earlierBackup = Snapshot(legacyBackup);
         }
     }
     auto next       = original;
@@ -277,7 +278,7 @@ void RunCase(const std::filesystem::path& root, bool replacement, Mode mode)
         Expect(! std::filesystem::exists(destination), "first-save-never-partially-published", replacement, modeNumber);
     const bool retainedEarlierBackup = replacement && mode == Mode::CancelAtStaged;
     Expect(foreign && replacement  ? std::filesystem::is_directory(backup) && Snapshot(backup) == before
-           : retainedEarlierBackup ? std::filesystem::is_directory(backup) && Snapshot(backup) == earlierBackup
+           : retainedEarlierBackup ? std::filesystem::is_directory(legacyBackup) && Snapshot(legacyBackup) == earlierBackup
                                    : ! std::filesystem::exists(backup),
            "exact-earlier-backup-or-no-backup",
            replacement,

@@ -394,7 +394,7 @@ HRESULT Application::SelectHostOutput(HostRequest& request, HostWriteFormat form
         }
         if (format == HostWriteFormat::Project && ! saveAs && ! _documentPath.empty())
         {
-            if (_documentIsArchive && ! _documentArchiveVersion)
+            if (_documentIsArchive ? ! _documentArchiveVersion : ! _documentFolderVersion)
                 return kOutputVersionConflict;
             return request.TrySelectOutput(_documentPath, _hostInputBudget, false, _documentArchiveVersion, _documentIsArchive)
                        ? S_OK

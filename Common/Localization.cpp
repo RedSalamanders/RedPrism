@@ -1,8 +1,16 @@
 #include "Localization.h"
 
+#include "Win32FilePath.h"
+
 #include <algorithm>
 #include <cwctype>
+#include <filesystem>
 #include <utility>
+
+#pragma warning(push)
+#pragma warning(disable : 4625 4626 5026 5027 28182)
+#include <wil/resource.h>
+#pragma warning(pop)
 
 namespace Localization
 {
@@ -34,16 +42,8 @@ void AddTagPaths(std::vector<std::wstring>& out, std::wstring_view directory, st
 // "fr-FR" then "fr": a regional table when there is one, the language's otherwise.
 [[nodiscard]] bool AddTagFamily(std::vector<std::wstring>& out, std::wstring_view directory, std::wstring_view tag)
 {
-    const auto isTagCharacter = [](wchar_t character) noexcept
-    {
-        return (character >= L'a' && character <= L'z') || (character >= L'A' && character <= L'Z') || (character >= L'0' && character <= L'9') ||
-               character == L'-';
-    };
-    if (tag.empty() || tag.size() >= LOCALE_NAME_MAX_LENGTH || tag.front() == L'-' || tag.back() == L'-' || tag.find(L"--") != std::wstring_view::npos ||
-        ! std::all_of(tag.begin(), tag.end(), isTagCharacter))
-    {
+    if (! IsLanguageTag(tag))
         return false;
-    }
 
     AddTagPaths(out, directory, tag);
     const std::size_t dash = tag.find(L'-');
@@ -131,18 +131,44 @@ std::vector<std::wstring> SatelliteCandidates(std::wstring_view executableDirect
     return candidates;
 }
 
-HMODULE LoadSatelliteModule(const std::vector<std::wstring>& candidates) noexcept
+HMODULE LoadSatelliteModule(std::wstring_view executableDirectory, std::wstring_view preferredTag, const std::vector<std::wstring>& systemLanguages) noexcept
 {
-    for (const std::wstring& path : candidates)
+    const std::filesystem::path installation(executableDirectory);
+    if (! installation.is_absolute())
+        return nullptr;
+    const auto openOrdinary = [](const std::wstring& requested, bool directory) noexcept -> wil::unique_hfile
     {
-        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
-        {
+        std::wstring path;
+        if (FAILED(Win32FilePath::Prepare(requested.c_str(), directory ? Win32FilePath::Use::Directory : Win32FilePath::Use::File, path)))
+            return {};
+        wil::unique_hfile guard{CreateFileW(
+            path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr)};
+        FILE_ATTRIBUTE_TAG_INFO attributes{};
+        if (! guard || ! GetFileInformationByHandleEx(guard.get(), FileAttributeTagInfo, &attributes, sizeof(attributes)) ||
+            (attributes.FileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) !=
+                (directory ? static_cast<DWORD>(FILE_ATTRIBUTE_DIRECTORY) : DWORD{0}))
+            return {};
+        return guard;
+    };
+    const auto installGuard = openOrdinary(installation.native(), true);
+    if (! installGuard)
+        return nullptr;
+    for (const auto& candidate : SatelliteCandidates(executableDirectory, preferredTag, systemLanguages))
+    {
+        const std::filesystem::path path(candidate);
+        const auto parent      = path.parent_path();
+        const bool legacy      = path.filename() == L"RedPrism.resources.dll";
+        const auto legacyGuard = legacy ? openOrdinary(parent.parent_path().native(), true) : wil::unique_hfile{};
+        if (legacy && ! legacyGuard)
             continue;
-        }
-        if (const HMODULE module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))
-        {
-            return module;
-        }
+        const auto parentGuard = openOrdinary(parent.native(), true);
+        const auto fileGuard   = parentGuard ? openOrdinary(path.native(), false) : wil::unique_hfile{};
+        std::wstring prepared;
+        if (! fileGuard || FAILED(Win32FilePath::Prepare(candidate.c_str(), Win32FilePath::Use::File, prepared)))
+            continue;
+        wil::unique_hmodule module{LoadLibraryExW(prepared.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)};
+        if (module && (reinterpret_cast<ULONG_PTR>(module.get()) & 3u) != 0)
+            return module.release(); // Windows tagged this handle as data or image resources.
     }
     return nullptr;
 }

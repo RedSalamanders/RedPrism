@@ -510,22 +510,54 @@ void Application::RenderFrame() noexcept
     bool cancellationSourceSelected = false;
     const auto render               = [this, &cancellationSourceSelected]() noexcept
     {
-        auto* pending      = _pendingDisplayInitialized ? _pendingDisplay.GraphForFrameOwner() : nullptr;
-        auto* graph        = _acknowledgedStrokePreview ? _acknowledgedStrokePreview : pending ? pending : _acknowledgedCommittedDisplay;
-        const auto* direct = _committedDisplayInitialized ? nullptr : DirectDisplayDocumentForFrame();
-        // Bind the actual source argument for THIS rendering attempt, including a device-rebuild retry.
-        cancellationSourceSelected = _uiBenchmark && UiCancellationSourceSelected(_committedDisplayInitialized ? graph : nullptr, direct);
-        return _committedDisplayInitialized
-                   ? _renderer.Render(_chrome.get(), nullptr, &_viewport, nullptr, graph, _selectionOutlineInitialized ? this : nullptr)
-                   : _renderer.Render(_chrome.get(), &_composition, &_viewport, direct, nullptr, _selectionOutlineInitialized ? this : nullptr);
+        auto* const selection = _selectionOutlineInitialized ? this : nullptr;
+        if (_committedDisplayInitialized)
+        {
+            struct FrameSource
+            {
+                Application* owner;
+                bool* cancellationSourceSelected;
+            } frameSource{this, &cancellationSourceSelected};
+            return _renderer.Render(_chrome.get(),
+                                    nullptr,
+                                    &_viewport,
+                                    nullptr,
+                                    [](void* context) noexcept
+            {
+                auto& source = *static_cast<FrameSource*>(context);
+                auto& owner  = *source.owner;
+                auto* graph  = owner._acknowledgedStrokePreview;
+                if (! graph && owner._pendingDisplayInitialized)
+                    graph = owner._pendingDisplay.GraphForFrameOwner();
+                if (! graph)
+                    graph = owner._committedDisplay.GraphForFrameOwner();
+                *source.cancellationSourceSelected = owner._uiBenchmark && owner.UiCancellationSourceSelected(graph, nullptr);
+                return graph;
+            },
+                                    &frameSource,
+                                    selection);
+        }
+        const auto* direct         = DirectDisplayDocumentForFrame();
+        cancellationSourceSelected = _uiBenchmark && UiCancellationSourceSelected(nullptr, direct);
+        return _renderer.Render(_chrome.get(), &_composition, &_viewport, direct, nullptr, nullptr, selection);
     };
-    HRESULT result = render();
-    if (result == S_FALSE)
+    HRESULT result = S_FALSE;
+    for (unsigned attempt = 0; attempt < 2 && result == S_FALSE; ++attempt)
     {
-        // A stage found the device removed and the renderer rebuilt it, or DxUi superseded the chrome frame: rebind
-        // (a no-op on the same device) and draw again.
+        const auto generation = _renderer.DeviceGeneration();
+        result                = render();
+        if (result != S_FALSE || _renderer.DeviceGeneration() == generation)
+            continue; // An API 4 chrome supersession does not reset or consume the recovery budget.
+
+        _lastFrameFailure = _renderer.LastDeviceLoss();
         BindCompositionDevice();
-        result = render();
+        if (++_failedFrames >= kFailedFramesBeforeClose)
+        {
+            _frameInvalidated = false;
+            AbandonUiFrameLatency();
+            OnFrameLoopFailure(_lastFrameFailure);
+            return;
+        }
     }
     if (FAILED(result))
     {
@@ -543,7 +575,6 @@ void Application::RenderFrame() noexcept
         }
         return;
     }
-    _failedFrames = 0;
     if (result == S_FALSE)
     {
         // Rebuilt or superseded twice in a row: draw again on the next pass.
@@ -552,6 +583,7 @@ void Application::RenderFrame() noexcept
     _frameInvalidated = false;
     if (_renderer.PresentCount() > previousPresents)
     {
+        _failedFrames = 0;
         NoteUiFramePresentation();
         if (_uiBenchmark)
             NoteUiCancellationPresentation(cancellationSourceSelected);
@@ -3081,7 +3113,8 @@ HRESULT Application::CreateMainWindow(bool visible) noexcept
     }
 
     SetLastError(ERROR_SUCCESS);
-    _windowCloakNotification.reset(SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, OnWindowCloakEvent, 0, 0, WINEVENT_OUTOFCONTEXT));
+    _windowCloakNotification.reset(SetWinEventHook(
+        EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, OnWindowCloakEvent, GetCurrentProcessId(), GetCurrentThreadId(), WINEVENT_OUTOFCONTEXT));
     if (! _windowCloakNotification || ! SetPropW(window, kWindowCloakHookProperty, _windowCloakNotification.get()))
     {
         const DWORD error = GetLastError();
@@ -3104,6 +3137,8 @@ HRESULT Application::CreateMainWindow(bool visible) noexcept
     {
         OutputDebugStringW(L"Settings live reload could not start.\n");
     }
+    if (_settingsDeferredLegacy)
+        (void)PostMessageW(window, kNoticeMessage, IDS_SETTINGS_MIGRATION_DEFERRED, 0);
     return S_OK;
 }
 
@@ -3298,6 +3333,9 @@ HRESULT Application::InitializeDocument() noexcept
     ApplyDemo();
     _session.history.MarkSaved();
     _documentPath.clear();
+    _documentIsArchive = false;
+    _documentArchiveVersion.reset();
+    _documentFolderVersion.reset();
     BindCompositionDevice();
     DocumentChanged();
     return S_OK;
@@ -6179,6 +6217,8 @@ LRESULT Application::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
             CloseMainWindow();
             return 0;
         case kNoticeMessage:
+            if (wParam == IDS_SETTINGS_MIGRATION_DEFERRED && ! _settingsDeferredLegacy)
+                return 0; // The watcher already adopted a valid canonical version.
             if (_prompts->ShowNotice(_chrome.get(), FormatPostedNotice(static_cast<UINT>(wParam), static_cast<int>(lParam))))
             {
                 InvalidateFrame();
@@ -8819,17 +8859,49 @@ int Application::RunRenderingSelfTest() noexcept
     const bool minimizedReleased = _composition.CanvasSurfaceBytes() == 0 && _renderer.IsSuspended();
     (void)HandleMessage(_window.get(), WM_SIZE, SIZE_RESTORED, MAKELPARAM(clientWidth, clientHeight));
     frame();
-    const bool restoredDrawn = _composition.CanvasSurfaceBytes() != 0;
-    _windowVisible           = true;
-    UpdateWindowCloaked(true);
-    const bool cloakedReleased = _composition.CanvasSurfaceBytes() == 0;
-    UpdateWindowCloaked(false);
-    frame();
+    const bool restoredDrawn      = _composition.CanvasSurfaceBytes() != 0;
+    _windowVisible                = true;
+    const auto requestNativeCloak = [&](BOOL desired) noexcept
+    {
+        if (FAILED(DwmSetWindowAttribute(_window.get(), DWMWA_CLOAK, &desired, sizeof(desired))))
+            return false;
+        const auto start = GetTickCount64();
+        do
+        {
+            MSG cloak{};
+            while (PeekMessageW(&cloak, _window.get(), kWindowCloakChangedMessage, kWindowCloakChangedMessage, PM_REMOVE))
+                (void)HandleMessage(cloak.hwnd, cloak.message, cloak.wParam, cloak.lParam);
+            if (_windowCloaked == (desired != FALSE))
+                return true;
+            (void)MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_POSTMESSAGE, 0);
+        } while (GetTickCount64() - start < 2000);
+        return false;
+    };
+    const auto beforeCloak        = _renderer.PresentAttemptCount();
+    const bool receivedCloak      = requestNativeCloak(TRUE);
+    auto cloakedState             = ReadHostFrameState();
+    cloakedState.chromeAnimating  = true;
+    cloakedState.frameInvalidated = true;
+    const bool cloakedReleased    = receivedCloak && _composition.CanvasSurfaceBytes() == 0 &&
+                                    SelectHostFrameAction(cloakedState) == HostFrameAction::WaitForMessage && _renderer.PresentAttemptCount() == beforeCloak;
+    const bool restored           = requestNativeCloak(FALSE);
+    const auto latency            = _renderer.FrameLatencyWaitableObject();
+    const bool ready =
+        restored && SelectHostFrameAction(ReadHostFrameState()) == HostFrameAction::Render && latency && WaitForSingleObject(latency, 1000) == WAIT_OBJECT_0;
+    if (ready)
+        frame();
     ReleaseSurfacesWhileUnseen();
-    const bool visibleKept = _composition.CanvasSurfaceBytes() != 0;
-    _windowCloaked         = wasCloaked;
-    _windowVisible         = false;
-    _displayPoweredOn      = displayPoweredOn;
+    const auto afterCloak  = _renderer.PresentAttemptCount();
+    const bool visibleKept = ready && _composition.CanvasSurfaceBytes() != 0 && afterCloak == beforeCloak + 1;
+    std::printf("rendering.native-cloak events=%u restored=%u waitable=%u presents=%llu->%llu\n",
+                receivedCloak ? 1u : 0u,
+                restored ? 1u : 0u,
+                ready ? 1u : 0u,
+                static_cast<unsigned long long>(beforeCloak),
+                static_cast<unsigned long long>(afterCloak));
+    _windowCloaked    = wasCloaked;
+    _windowVisible    = false;
+    _displayPoweredOn = displayPoweredOn;
     if (! minimizedReleased || ! restoredDrawn || ! cloakedReleased || ! visibleKept)
     {
         SelfTestFailure(std::format(L"A minimized or cloaked window kept its document surfaces (minimized released "
@@ -8893,6 +8965,33 @@ int Application::RunRenderingSelfTest() noexcept
             SelfTestFailure(L"The screenshot exit codes do not tell an unsupported capture from a failed one.\n");
             return 5;
         }
+    }
+
+    // Two consecutive rebuilds use both attempts of one frame. A supersession cannot replenish the budget.
+    // The next rebuild must ask to close through the same save path before issuing another Present.
+    {
+        MSG request{};
+        const auto generation = _renderer.DeviceGeneration();
+        const auto attempts   = _renderer.PresentAttemptCount();
+        _renderer.FailNextStageForTest(Renderer::Stage::ChromePrepare, DXGI_ERROR_DEVICE_REMOVED, 2);
+        frame();
+        if (_failedFrames != 2 || _renderer.DeviceGeneration() != generation + 2 || _renderer.PresentAttemptCount() != attempts || FAILED(_frameLoopFailure) ||
+            ! _frameInvalidated)
+            return 5;
+        _renderer.FailNextStageForTest(Renderer::Stage::ChromePrepare, E_ABORT, 2);
+        frame();
+        if (_failedFrames != 2 || _renderer.PresentAttemptCount() != attempts || FAILED(_frameLoopFailure))
+            return 5;
+        _renderer.FailNextStageForTest(Renderer::Stage::ChromePrepare, DXGI_ERROR_DEVICE_RESET);
+        frame();
+        const bool closedByOwner = PeekMessageW(&request, _window.get(), WM_CLOSE, WM_CLOSE, PM_REMOVE) != FALSE;
+        if (! closedByOwner || _frameLoopFailure != DXGI_ERROR_DEVICE_RESET || _renderer.DeviceGeneration() != generation + 3 ||
+            _renderer.PresentAttemptCount() != attempts || ! _window)
+            return 5;
+        std::puts("PASS rendering.persistent-device-rebuild-bounded-across-frame-attempts");
+        _frameLoopFailure = S_OK;
+        _failedFrames     = 0;
+        frame();
     }
 
     // Frames that keep failing stop drawing and ask to close through the save prompt, never closing on their own

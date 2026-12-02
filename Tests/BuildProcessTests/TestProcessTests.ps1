@@ -101,6 +101,41 @@ Invoke-OwnedChild 'locked-log' ($marker + "`n") {
         Assert-Process ($result.Status -ceq 'TimedOut' -and $result.LastReadError -and -not $child.HasExited) 'A locked log became a terminal result or success.'
     } finally { $lock.Dispose() }
 }
+Invoke-OwnedChild 'settlement' ($marker + [char]10) {
+    param($child, $path, $release)
+    $result = Wait-RedPrismTestProcess $child $path $marker 10000 -FailureExitGraceMilliseconds 50
+    Assert-Process ($result.Status -ceq 'TerminalFailure' -and -not $child.HasExited) 'Fixture did not reach a live terminal failure.'
+    $stack = Join-Path $scratch 'settlement.dmp'
+    $record = Join-Path $scratch 'settlement.json'
+    $image = (Get-Process -Id $PID).Path
+    $refused = $false
+    try { Complete-RedPrismOwnedTestProcess $child ($image + '.different') $stack $record }
+    catch { $refused = $_.Exception.ToString().Contains('does not match the direct launch') }
+    Assert-Process ($refused -and -not $child.HasExited -and -not (Test-Path -LiteralPath $stack)) 'Mismatched child identity was accepted.'
+
+    Complete-RedPrismOwnedTestProcess $child $image $stack $record
+    $saved = Get-Content -LiteralPath $record -Raw | ConvertFrom-Json
+    Assert-Process ($saved.ProcessId -eq $child.Id -and $saved.CreatedUtc -and $saved.Settled -and
+        $saved.ExitCode -ne 0 -and $child.HasExited -and $result.Status -ceq 'TerminalFailure') 'Actual child settlement changed the original failure or failed to prove exit.'
+    Assert-Process ($saved.StackCapture -ceq 'Captured' -and (Test-Path -LiteralPath $stack)) 'Owned thread stack capture failed.'
+    $file = [IO.File]::OpenRead($stack)
+    $reader = [IO.BinaryReader]::new($file)
+    try {
+        $signature = $reader.ReadUInt32()
+        $null = $reader.ReadUInt32()
+        $streams = $reader.ReadUInt32()
+        $index = $reader.ReadUInt32()
+        $file.Position = $index
+        $hasThreads = $false
+        for ($entry = 0; $entry -lt $streams; ++$entry) {
+            $type, $size, $offset = $reader.ReadUInt32(), $reader.ReadUInt32(), $reader.ReadUInt32()
+            $hasThreads = $hasThreads -or ($type -eq 3 -and $size -gt 4 -and ($offset + $size) -le $file.Length)
+        }
+        Assert-Process ($signature -eq 0x504d444d -and $hasThreads) 'Diagnostic does not contain a minidump thread list.'
+    }
+    finally { $reader.Dispose() }
+    Assert-Process ([IO.File]::ReadAllText($path) -ceq ($marker + [char]10)) 'Settlement changed the original stderr.'
+}
 # Tail boundaries cannot turn a truncated prefix into an exact record. A complete line inside a large tail works.
 $tail = Join-Path $scratch 'tail.log'
 foreach ($case in @(

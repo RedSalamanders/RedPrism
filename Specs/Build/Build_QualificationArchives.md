@@ -95,11 +95,16 @@ same fresh content/metadata/read-only checks. No successful receipt can be emitt
 
 `Tests/BuildProcessTests/QualificationArchiveTests.ps1` runs directly and through `validate.ps1` and `test.ps1`'s
 Tooling scope, using the existing independent tooling discovery. Its retained filesystem
-fixtures prove repeated-source/binary reuse without another payload copy, distinct attempts, independent identical
+fixtures default to the checkout's `.build/BuildProcessTests` output area. An explicit `-FixtureRoot` can also
+be a new child of an already marked `RedPrism.Perf` root. The test discovers the filesystem of that fixture.
+On NTFS the controls prove shared source/binary payloads and an independent prelinked input. On ReFS they
+prove distinct file identities, verified independent payloads, matching bytes, security and write times, and
+the absence of a shared object directory. Both paths check distinct attempts, independent identical
 logs, unchanged failure status, completion bindings, ordinary-write refusal, independent copy-out, stale hashes,
 partial preservation, archive reuse refusal, path/role/collision confinement, exclusive writers, different content,
 same-size different bytes, length/time/DACL mismatches, streams, locked inputs, reparse parents, Unicode long paths,
 the actual 900-link cap, original read-only and backup-bit state, protected DACL fallback, prelinked inputs,
-writable shared-object refusal and corrupt-store refusal. Non-NTFS destination
-fallback is separately exercised on the authorized ReFS workspace. No application or desktop focus is required.
+writable shared-object refusal and corrupt-store refusal. The hardlink-only cases apply to NTFS. Both
+filesystems keep case results, archive manifests, completion receipts and partial attempts under the fixture.
+No application or desktop focus is required.
 These storage tests do not replace any native/platform/performance qualification gate.

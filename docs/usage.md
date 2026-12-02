@@ -1,21 +1,21 @@
 # Command line and files
 
-Every switch is declared in `RedPrism/CommandLine.h`. `--help` prints that catalog.
+Run `--help` to see the switches available in this build. Production builds include the capture and benchmark switches.
 
 | Switch | Meaning |
 | --- | --- |
 | *(none)* | Titled editor window |
 | `--warp` | Microsoft Basic Render Driver |
-| `--self-test` | Hidden WARP smoke (used by `test.ps1`) |
-| `--screenshot <png>` | Capture without activation, then exit (0 written, 8 capture unsupported, 9 capture failed) |
-| `--dpi 96\|144` | Layout DPI for `--screenshot` |
-| `--demo transform\|selection\|brush\|retouch\|adjust\|canvassize\|crop` | Populate the new document for a `--screenshot` (`canvassize` opens the Canvas Size card, `crop` frames the canvas with the Crop tool) |
+| `--self-test` | Hidden WARP self-test in test-enabled builds |
+| `--capture <png>` (alias `--screenshot <png>`) | Capture without activation, then exit (0 written, 8 capture unsupported, 9 capture failed) |
+| `--dpi 96\|144` | Layout DPI for `--capture` |
+| `--demo transform\|selection\|brush\|retouch\|adjust\|canvassize\|crop` | Populate the new document for a `--capture` (`canvassize` opens the Canvas Size card, `crop` frames the canvas with the Crop tool) |
 | `--bench brush` | Run the brush benchmark (4K document, 40 and 800 px strokes, blank and opaque layers), print `BRUSH BENCH` lines and exit |
 | `--bench kernels` | Run the CPU kernel benchmark at 3840×2160 with 10 samples; exits without window or GPU setup |
 | `--bench kernels45` | Run the CPU kernel benchmark at 8192×5464 with 10 samples; exits without window or GPU setup |
 | `--bench kernels-smoke` | Run the CPU kernel benchmark at 32×24 with 2 samples; this smoke run is not a performance measurement |
 | `--bench buffers`, `--bench buffers45` | Compare copy/adopt image-result ownership in alternating pairs at 4K or 45 MP, with identical output checksums |
-| `--crash-probe <dir>` | Hidden crash-handler check: crash on purpose and confirm the dump lands in `<dir>` (used by `test.ps1`) |
+| `--crash-probe <dir>` | Crash-handler probe in test-enabled builds. Use an owned directory under `.build` |
 | `--help` | Print the catalog and exit 0 |
 | `--version` | Print the executable version and exit before opening the editor |
 
@@ -35,6 +35,10 @@ shape) is refused with a notice the same way, and nothing changes.
 
 Long local paths are supported for opening and saving projects and for PNG/JPEG export, within Windows and
 filesystem path limits.
+
+Saving over an opened exploded project requires its accepted version. To Save As an exploded project, pick an
+unused name. If a folder save retains a recovery copy, look next to the destination in `<name>.rpb/project` or
+`<name>.rpb/retired`. Preserve the recovery files while inspecting them or save under a different name.
 
 ## Images
 
@@ -118,7 +122,10 @@ and single-quoted strings. RedPrism writes it when it closes or Windows ends the
 replacements, below). Edits while RedPrism runs apply as you save the file (the theme, the sample ring, the panel
 width, the JPEG quality, shortcut replacements); the language and the window placement take effect at the next
 start. RedPrism keeps its running settings when an edit fails validation. At the next start, it backs up malformed JSON as
-`RedPrism.settings.json.invalid-…` and installs defaults. Readable JSON outside the settings contract stays in place. Windows high contrast overrides the theme while it is on.
+`RedPrism.settings.json.invalid-…` and installs defaults. Readable JSON outside the settings contract stays in place. If migration is deferred, RedPrism keeps the previous
+settings active and preserves any canonical file created by another writer. Windows high contrast overrides the
+theme while it is on. Associate both profile filenames with the packaged `SettingsStore.schema.json` in your
+JSON editor for completion and validation. RedPrism also reads JSON5 comments and other JSON5 syntax.
 
 Help › Command List (or its search field) finds and runs any command by name and shows its current shortcut. To
 change one, add an entry to the `shortcuts` array, such as `{"commandId": "cmd/edit/swapPalette", "ctrl": true,
@@ -131,13 +138,14 @@ gestures and cannot be reassigned.
 
 If RedPrism crashes it writes a minidump to `%LocalAppData%\RedPrism\Crashes` and, at the next start, says so and
 offers to open the folder. Nothing is sent anywhere; the newest ten reports are kept. Diagnostic runs
-(`--self-test`, `--screenshot`, `--demo`, `--bench`) never touch that folder: their crash dumps go to
-`%TEMP%\RedPrism.Harness` instead, and `--crash-probe <dir>` writes its one dump to the directory you give it.
+(`--self-test`, `--capture`, `--demo`, `--bench`) use an isolated crash folder when run from a source
+checkout. Test-enabled `--crash-probe <dir>` writes its dump to the verified folder you provide.
 
 Place a translated resource-only DLL at `<RedPrism folder>\Lang\RedPrism-<tag>.dll`. Build it from
 `RedPrism/RedPrism.rc` with the same IDs. RedPrism selects it using the `language` setting or Windows display
 languages and falls back to English for missing strings. Existing satellite installations in
-`Languages\<tag>\RedPrism.resources.dll` still load.
+`Languages\<tag>\RedPrism.resources.dll` still load. Place satellite files in ordinary directories and
+close RedPrism before replacing a module it has loaded.
 
 Project manifests use the format marker `com.redprism.project`. Packages written with a different marker require
 explicit conversion before this version can open them. The supported manifest versions and package layout are unchanged.

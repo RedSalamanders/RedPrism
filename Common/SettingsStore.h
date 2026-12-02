@@ -64,11 +64,12 @@ struct AppSettings
 
 enum class SettingsLoadStatus : std::uint8_t
 {
-    Loaded,       // the file's settings
-    Missing,      // no file: the defaults, and the template was written
-    Invalid,      // malformed JSON: attempt a backup and template replacement
-    Unreadable,   // an I/O failure: the defaults, nothing written
-    Incompatible, // readable JSON outside the settings contract: use defaults and preserve the file
+    Loaded,            // the file's settings
+    Missing,           // no file: the defaults, and the template was written
+    Invalid,           // malformed JSON: attempt a backup and template replacement
+    Unreadable,        // an I/O failure: the defaults, nothing written
+    Incompatible,      // readable JSON outside the settings contract: use defaults and preserve the file
+    MigrationDeferred, // valid legacy settings loaded, with no accepted canonical write target
 };
 
 struct SettingsLoadResult
@@ -78,6 +79,7 @@ struct SettingsLoadResult
     std::wstring backupPath; // Invalid: where the bytes went (empty when the backup itself failed)
     bool templateWritten = false;
     std::optional<FileOutputTarget> acceptedTarget;
+    std::optional<FileOutputTarget> deferredLegacyTarget;
 };
 
 namespace SettingsStore
@@ -103,7 +105,7 @@ namespace SettingsStore
 
 // Startup migrates a valid same-profile legacy file when the canonical name is missing. Other missing
 // names use the template. Malformed JSON is backed up before recovery. Readable incompatible files stay in place.
-[[nodiscard]] SettingsLoadResult LoadCold(const std::wstring& path);
+[[nodiscard]] SettingsLoadResult LoadCold(const std::wstring& path, FileOutputPublishPolicy migrationPolicy = {});
 // A running app: the document, or nullopt when the file is missing or invalid (the caller keeps its last-good
 // settings). Never writes.
 [[nodiscard]] std::optional<AppSettings> LoadLive(const std::wstring& path, std::optional<FileOutputTarget>* acceptedTarget = nullptr);
@@ -112,6 +114,11 @@ namespace SettingsStore
                                    const AppSettings& settings,
                                    std::optional<FileOutputTarget>* published = nullptr,
                                    std::wstring* backupPath                   = nullptr);
+// Re-observes the vacant canonical name and merges only the still accepted legacy document.
+[[nodiscard]] HRESULT SaveDeferredMigration(const std::wstring& path,
+                                            const FileOutputTarget& legacy,
+                                            const AppSettings& settings,
+                                            std::optional<FileOutputTarget>* published);
 // Observes the current destination immediately before saving. An invalid file is backed up before replacement.
 [[nodiscard]] bool Save(const std::wstring& path, const AppSettings& settings, std::wstring* backupPath = nullptr);
 

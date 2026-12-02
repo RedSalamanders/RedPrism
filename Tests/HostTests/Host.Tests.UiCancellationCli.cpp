@@ -140,7 +140,7 @@ int RunUiCancellationCliTests() noexcept
     ExpectRejectedWithoutMutation(
         workerWithoutProbeArguments, 2, RedPrismSwitchName(RedPrismSwitch::CrashProbeWorker), "crash-probe-worker-requires-probe.atomic", failures);
 
-    const std::wstring help = RedPrismFormatCommandLineHelp();
+    const std::wstring help = RedPrismFormatCommandLineHelp(true);
     Expect(help.find(L"ui-cancel-prepared100") != std::wstring::npos && help.find(L"dispatch actual Escape") != std::wstring::npos &&
                help.find(L"prepared display/rows") != std::wstring::npos,
            "help.modes-and-prepared-fixtures",
