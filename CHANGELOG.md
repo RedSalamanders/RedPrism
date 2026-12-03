@@ -4,6 +4,7 @@ Entries are generated from [Changes](Changes/README.md). Existing release notes 
 
 ## Unreleased
 
+- Advance the shared CI engine pin and workflow callers to d8ace293, which archives the completed ecosystem audit.
 - Archive the qualified RedPrism ecosystem audit with native x64 and ARM64 clipboard, WARP and production ZIP evidence and preserved regression diagnostics.
 - Verify that the existing folder stays present while an unaccepted Save As is held and refused. Use accepted ZIP and folder versions when exercising shutdown faults during an ordinary Save.
 - Give the WARP cancellation cases separate create-only save destinations so both run under the project save guard.
