@@ -4,6 +4,7 @@ Entries are generated from [Changes](Changes/README.md). Existing release notes 
 
 ## Unreleased
 
+- Keep shared WinGet installer metadata at the manifest root and use the exact GitHub release date for native installation checks and submission.
 - Adopt the shared release picker and action. The version PR precedes qualification, and the operator can publish the qualified ZIPs with or without a WinGet submission.
 - Advance the shared CI engine pin and workflow callers to d8ace293, which archives the completed ecosystem audit.
 - Archive the qualified RedPrism ecosystem audit with native x64 and ARM64 clipboard, WARP and production ZIP evidence and preserved regression diagnostics.
