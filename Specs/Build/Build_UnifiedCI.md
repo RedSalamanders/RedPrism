@@ -197,6 +197,11 @@ existing tests enabled. Build receipts bind that role; ZIP smoke checks refusal 
 
 ### Publication
 
+The [shared Project release action](https://github.com/RedSalamanders/.github/blob/main/Specs/ProjectRelease.md)
+reads the version base from [`Common/Version.h`](../../Common/Version.h). The picker selects a branch
+and version before the action merges the version PR and qualifies that branch. Choose **Release** or
+**Release + WinGet** to publish the qualified ZIPs.
+
 winget publication uses this product's own explicitly configured MIT license.
 
 Native WinGet qualification runs the installed `redprism --help` and `redprism --version` commands

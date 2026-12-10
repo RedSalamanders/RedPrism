@@ -7,8 +7,8 @@ Owner: `package.ps1`, `Common/Version.h`, `build.ps1` (the version stamp)
 ## Scope
 
 How a RedPrism build becomes something a user can download and run: the portable ZIP, what it carries, how it is
-named and checked, and how it is proven. Installers, winget and code signing are follow-ons named at the end. There
-is no auto-update: RedPrism never contacts a server ([`Core_CrashHandling.md`](../Core/Core_CrashHandling.md),
+named and checked, and how it is proven. The [CI publication contract](Build_UnifiedCI.md) owns hosted release
+and WinGet promotion. There is no auto-update: RedPrism never contacts a server ([`Core_CrashHandling.md`](../Core/Core_CrashHandling.md),
 [`Core_Settings.md`](../Core/Core_Settings.md)).
 
 ## Entry point
@@ -19,7 +19,7 @@ is no auto-update: RedPrism never contacts a server ([`Core_CrashHandling.md`](.
    build and is never terminated), unless `-SkipBuild`.
    The exact source, artifacts, profile, frozen build number and disabled test role must match the build receipt.
 2. Reads the version from the built executable (`OriginalFilename` `RedPrism.exe`, `ProductName` `RedPrism`,
-   file version `0.1.<build>.0` from [`Build_Toolchain.md`](Build_Toolchain.md), where `<build>` is the Git commit
+   file version `major.minor.<build>.0` from [`Build_Toolchain.md`](Build_Toolchain.md), where `<build>` is the Git commit
    count of `HEAD`). The package version is `major.minor.build`; `Common/Version.h` stays authoritative and the
    script never edits it.
 3. Stages `RedPrism-<version>-<Platform>\` under `.build\packages\stage\`, zips it to
@@ -75,8 +75,6 @@ first run; the `.sha256` beside the download is the integrity check.
 
 ## Follow-ons (not v1)
 
-- **winget**: a manifest needs a public, stable download URL and the `.sha256` above; it is a submission to
-  `microsoft/winget-pkgs` once such a URL exists. Nothing in the package changes for it.
 - **Code signing**: a certificate and `signtool` on `RedPrism.exe` before zipping; the script gains one step.
 - **MSIX or an installer**: only if file associations for `.prism` or Start-menu integration are wanted.
 - **Auto-update** (the legacy Sparkle): out of v1 by decision; a later update check would be opt-in and documented
