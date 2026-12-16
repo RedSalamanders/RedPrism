@@ -1076,8 +1076,8 @@ private:
 #if defined(ENABLE_TESTS)
     uint64_t _userSettingsRefreshCount = 0;
 #endif
-    HWND _owner                           = nullptr;
-    DxUi::ThemePalette _palette           = RedPrism::MakeRedPrismThemePalette(true);
+    HWND _owner                 = nullptr;
+    DxUi::ThemePalette _palette = RedPrism::MakeRedPrismThemePalette(true);
     wil::com_ptr_nothrow<WindowAccessibilityRoot> _accessibilityRoot;
     std::shared_ptr<ChromeAccessibilitySite> _accessibilitySite;
     HRESULT _accessibilityStatus = S_FALSE;

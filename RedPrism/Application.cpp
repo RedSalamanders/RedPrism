@@ -414,7 +414,7 @@ int Application::Run(int showCommand) noexcept
         }
 
         ReleaseSurfacesWhileUnseen();
-        auto state = ReadHostFrameState();
+        auto state           = ReadHostFrameState();
         const bool canRender = CanRenderHostFrame(state);
         if (_chrome)
         {
@@ -436,7 +436,7 @@ int Application::Run(int showCommand) noexcept
         const bool marchingAnts = _marchingAnts && _chrome;
         if (marchingAnts && canRender)
         {
-            const float phase       = MarchingAntsPhase(now);
+            const float phase = MarchingAntsPhase(now);
             if (phase != _chrome->SelectionAntPhase())
             {
                 _chrome->SetSelectionAntPhase(phase);
@@ -8492,8 +8492,8 @@ int Application::RunRenderingSelfTest() noexcept
     const auto brushBounds = _chrome->ToolButtonBoundsDip(EditorTool::Brush);
     const float pressScale = ChromeDpi() / 96.0f;
     DxUi::PointerEvent held{.action  = DxUi::PointerAction::Down,
-                           .xPixels = (brushBounds.left + brushBounds.right) * 0.5f * pressScale,
-                           .yPixels = (brushBounds.top + brushBounds.bottom) * 0.5f * pressScale};
+                            .xPixels = (brushBounds.left + brushBounds.right) * 0.5f * pressScale,
+                            .yPixels = (brushBounds.top + brushBounds.bottom) * 0.5f * pressScale};
     if (! oldProvider || ! _chrome->DispatchPointer(held))
     {
         SelfTestFailure(L"Device-loss fixture could not retain a provider and begin a rail press.\n");
