@@ -1,6 +1,7 @@
 # Bind ordinary product outputs to the exact restored DxUi source/archive and actual linker inputs.
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'DxUiOutputPath.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'DxUiPaths.psm1') -Force
 
 function Write-RedPrismDxUiProvenance {
     [CmdletBinding()]
@@ -23,12 +24,17 @@ function Write-RedPrismDxUiProvenance {
     }else{
     $dependencyRoot = Join-Path $RepoRoot '.build/dependencies/DxUi'
     $identity = Get-Content -Raw -LiteralPath (Join-Path $dependencyRoot "DxUi.identity.$Platform.json") | ConvertFrom-Json
-    if ($identity.Identity.commit -cne $pin.commit -or $identity.Identity.platform -cne $Platform) {
+    if ($identity.Identity.commit -cne $pin.commit -or $identity.Identity.apiRevision -ne $pin.apiRevision -or
+        $identity.Identity.platform -cne $Platform) {
         throw 'Restored DxUi identity does not match the product pin/profile.'
     }
     $consumerOutputRoot = Read-RedPrismDxUiResolvedOutputRoot -DependencyRoot $dependencyRoot -Platform $Platform -BuildIdentity $identity
     $archive = Join-Path $consumerOutputRoot "$Platform/$Configuration/DxUi.lib"
-    $source = Join-Path $dependencyRoot "source/$($pin.commit.Substring(0,16))"
+    $source = Get-DxUiSourcePath -DependencyRoot $dependencyRoot -Commit $pin.commit
+    $policy = Get-DxUiNativePolicyFields -RepoRoot $RepoRoot -DxUiRoot $source
+    if ($identity.Identity.producerNativeBuildPolicySha256 -cne $policy.producerNativeBuildPolicySha256) {
+        throw 'Restored DxUi identity does not match the pinned producer native build policy.'
+    }
     }
     & (Join-Path $source 'Tools/validate_consumer.ps1') -DxUiRoot $source -LockFile (Join-Path $RepoRoot 'Dependencies/DxUi.lock.json')
     $output = Join-Path $RepoRoot ".build/$Platform/$Configuration"

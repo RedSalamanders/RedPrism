@@ -62,14 +62,15 @@ Prepared: 2026-11-19.
 
 ## API 6 receiving work
 
-- Select a qualified exact API 6 revision under D20. Adapt the consumer ABI and failure host (H-01 and H-02) and the
-  published logging and posted-payload helpers (H-05 and H-14) where RedPrism uses them.
+- RedPrism selects the producer-qualified API 6 pin and adopts its EXE-owned failure host, embedded clock,
+  frame requests and live Windows settings route. [Consumer contract](../../Core/Core_DxUiIntegration.md)
 - Adopt the compatible producer restore, provenance and native build policy. Use the neutral triplet property and
   shared MSVC family guard where the producer contract applies. Preserve the public commands, package layout and
   documented build profiles. Bind headers, archive and policy to the same revision.
   [DxUi consumption contract](https://github.com/RedSalamanders/DxUi/blob/main/Specs/Build/Build_ToolchainAndConsumption.md)
-- Verify all six evaluated profiles and exact builds, clean restore and mismatched pin refusal. Run affected
-  regressions and admitted native Release and package checks on x64 and ARM64.
+- Verify all six evaluated profiles and builds, clean restore and mismatched pin refusal. Run the affected
+  regressions and admitted native Release and clean-package checks on x64 and ARM64. Record live hover and caret
+  settings while the window is open, retained UI Automation across device loss and exit, and a paired idle-wake replay.
 
 The [RedHome D21 ledger](https://github.com/RedSalamanders/RedHome/blob/main/wiki/Working-From-RedHome.md#qualification-and-replays)
 records the accepted-project and session-end fixture repairs and the remaining runtime and physical replays.

@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Build/DxUiPaths.psm1') -Scope Local -ErrorAction Stop
 
 # The DxUi API revision this product's code is written against: the lock names it and the pinned capabilities.json carries it.
-$requiredApiRevision = 4
+$requiredApiRevision = 6
 $pinPath = Join-Path $PSScriptRoot 'Dependencies/DxUi.lock.json'
 $pin = Get-Content -LiteralPath $pinPath -Raw | ConvertFrom-Json
 if ($pin.repository -ne 'https://github.com/RedSalamanders/DxUi' -or $pin.commit -notmatch '^[0-9a-f]{40}$' -or
@@ -59,6 +59,7 @@ if (-not $MSBuildPath) {
 }
 
 Import-Module (Join-Path $source 'Tools/ConsumerBuild.psm1') -Force
+$nativePolicy = Get-DxUiNativePolicyFields -RepoRoot $PSScriptRoot -DxUiRoot $source
 $buildIdentity = Get-DxUiConsumerBuildIdentity -DxUiRoot $source -MSBuildPath $MSBuildPath -Platform $Platform
 # A changed compiler policy owns a separate writable archive output, even when the API/source pin stays unchanged.
 [xml]$msvcPolicy = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Directory.Build.props')
@@ -72,8 +73,7 @@ if ($buildIdentity.Identity -is [Collections.IDictionary]) {
 } else {
     foreach ($entry in $buildIdentity.Identity.PSObject.Properties) { $policyIdentity[$entry.Name] = $entry.Value }
 }
-$policyIdentity['releaseOptimizationPolicy'] = 'Gy-REF-GL-LTCG-full-v1'
-foreach($field in (Get-DxUiNativePolicyFields -RepoRoot $PSScriptRoot).GetEnumerator()){$policyIdentity[$field.Key]=$field.Value}
+foreach ($field in $nativePolicy.GetEnumerator()) { $policyIdentity[$field.Key] = $field.Value }
 $policyHasher = [Security.Cryptography.SHA256]::Create()
 try { $policyFingerprint = ([BitConverter]::ToString($policyHasher.ComputeHash([Text.Encoding]::UTF8.GetBytes(($policyIdentity | ConvertTo-Json -Depth 8 -Compress))))).Replace('-','').ToLowerInvariant() }
 finally { $policyHasher.Dispose() }

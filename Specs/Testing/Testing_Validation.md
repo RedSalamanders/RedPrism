@@ -2202,7 +2202,7 @@ interleavings; 10-second waits are failure bounds only. A failed gate exits the 
 destroying context still borrowed by callbacks.
 
 `HostTests.exe --stress` adds 64 saturated/nested/close rounds. `test.ps1` runs this extended mode in ASan Debug,
-plus both main-thread and two-worker crash probes in every configuration. The worker child must write exactly one
+plus the main-thread, two-worker and DxUi reporter crash probes in every configuration. The worker child must write exactly one
 nonempty dump and its pending marker after overlapping faults, including one worker `std::terminate` path.
 
 `HostTests.exe --bench-executor` is an opt-in Release measurement: an independently checked 4096-square coordinate

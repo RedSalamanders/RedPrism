@@ -40,15 +40,19 @@ and WinGet promotion. There is no auto-update: RedPrism never contacts a server 
 | `ThirdPartyNotices\redmonitor.txt` | `ThirdParty/RedMonitor/LICENSE.txt`, the RedMonitor client's notice at the locked commit |
 | `ThirdPartyNotices\inherited-code.txt` | `ThirdParty/Notices/InheritedCode.txt`, the MIT notice of the code RedPrism was ported from |
 | `ThirdPartyNotices\lucide.txt` | `ThirdParty/Lucide/LICENSE` (ISC, plus the MIT notice for the Feather-derived icons) |
+| `ThirdPartyNotices\clipper2-fork.txt` | The exact license beside the in-tree Clipper2 fork in `Common/BoundedClipper/LICENSE` |
 | `ThirdPartyNotices\\dxui.txt` | The MIT license from the pinned DxUi source checkout. |
-| `ThirdPartyNotices\\dxui-*.txt` | The pinned source's KaTeX, rapidyaml and its bundled libraries, toml++, Unicode and WHATWG notices. Packaging verifies all DxUi notice hashes in the final ZIP. SDK builds stage the verified SDK notice bundle in `ThirdPartyNotices\\DxUiSdk`. |
+| `ThirdPartyNotices\\dxui-*.txt` | The pinned source's WIL, KaTeX, libfyaml, bundled xxHash, toml++, Unicode and WHATWG notices. `dxui-components.md` links to the colocated license files and supplies exact-source links for provenance. SDK builds stage the verified SDK notice bundle in `ThirdPartyNotices\\DxUiSdk`. Packaging verifies the staged DxUi notice paths and byte hashes in the final ZIP for either recipe. |
 | `README.md`, `usage.md` | `docs/README.md` and `docs/usage.md` as shipped |
 | `SettingsStore.schema.json` | The canonical settings authoring schema, shared by both profile names |
 | `LICENSE.txt` | The project's MIT license; third-party notices retain their own licenses |
-| `THIRD-PARTY-NOTICES.md` | The list of every component the package compiles in or ships, with its license |
+| `THIRD-PARTY-NOTICES.md` | The list of every component the package compiles in or ships, with links to the staged license files |
+| `vcpkg.json`, `Dependencies\{DxUi,Lucide,RedMonitor}.lock.json` | The exact manifest and dependency locks referenced by the package notice index |
 | `Lang\RedPrism-<tag>.dll` | Releases with translated resource modules stage them in this shared layout. v1 contains the embedded English table. [Chrome strings](../UI/UI_ApplicationChrome.md#strings) |
 
 Nothing else: no settings template (the app writes it), no crash folder, no registry work.
+Packaging verifies the byte hashes of the staged notice material and resolves every relative Markdown link
+in the notice index and nested notice catalogs against the finished ZIP.
 
 ## Clean-extraction smoke
 

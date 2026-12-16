@@ -26,11 +26,11 @@ disabled. Debug and ASan Debug explicitly disable COMDAT folding (/OPT:NOICF).
 Static archives remain complete; final executable/DLL links perform elimination
 and folding. Cross-builds do not establish native ARM64 runtime qualification.
 
-Build/NativeBuildPolicy.targets owns common warning/debug/ICF metadata.
-Build/PinnedDxUiPolicy.targets binds that policy to independently pinned DxUi
-archives and direct helper builds. Consumers do not modify the SDK source clone.
-Full native policy version and normalized target-file digests participate in
-dependency fingerprints; an old archive cannot reuse the changed policy's output.
+Build/NativeBuildPolicy.props and Build/NativeBuildPolicy.targets own common
+compiler-host, warning, debug and link settings. The independently pinned DxUi
+archive imports its producer policy. Source restore compares the normalized
+producer and consumer copies and fingerprints the producer policy, so an archive
+built with a different policy has a different output identity.
 
 ## Successful terminal output
 

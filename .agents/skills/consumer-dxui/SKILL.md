@@ -22,6 +22,9 @@ and rollback history. A skill is not a pin manifest or a successful test receipt
   to `HandleMessage` of a window that attaches a `DxUi::WindowHost` (RedPrism attaches none: `Core_DxUiIntegration.md`).
   Revision 4 (DxUi `docs/upgrade.md`) makes `AddChild`/`AddTab` nullable, splits Tree/Grid focus from selection and
   changes C++ layouts without a new number: a pin bump inside one revision still needs `build.ps1 -Rebuild` per configuration.
+- Revision 6 requires EXE-owned failure protocol 2 with construction scopes and orderly provider release before
+  COM shutdown. An attached embedded view needs the same monotonic clock for callbacks and advances. Preserve its
+  deadline and continuous requests in the owner wait, and route `WM_SETTINGCHANGE` to the live view.
 - `build.ps1` passes `-CheckUpdates` to `restore-dxui.ps1`. The pinned `Show-DxUiUpdateNotice` prints one advisory
   when DxUi `main` is not the lock. It does not edit the lock or fail a valid restore. Yellow means a validated
   newer `main`; red means `main` moved without a successful `ci.yml` run; dark yellow means the pin is ahead,

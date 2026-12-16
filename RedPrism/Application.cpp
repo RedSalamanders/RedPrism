@@ -1,6 +1,8 @@
 #include "Application.h"
+
 #include "MonitorDiagnostics.h"
 #include "Runtime.Tests.ViewportFixture.h"
+#include <DxUi/Failure.h>
 
 #include "DocumentDraft.h"
 #include "Runtime.Tests.ApplicationProcessingTestProbe.h"
@@ -413,20 +415,33 @@ int Application::Run(int showCommand) noexcept
 
         ReleaseSurfacesWhileUnseen();
         auto state = ReadHostFrameState();
+        const bool canRender = CanRenderHostFrame(state);
+        if (_chrome)
+        {
+            // Also pause the embedded clock for minimized, cloaked and suspended presentations.
+            _chrome->SetVisible(canRender);
+        }
+
+        using AnimationKind     = DxUi::EmbeddedAnimationRequest::Kind;
+        auto animation          = _chrome && canRender ? _chrome->GetAnimationRequest() : DxUi::EmbeddedAnimationRequest{};
+        const std::uint64_t now = GetTickCount64();
+        if (animation.kind == AnimationKind::Deadline && animation.dueTickMs <= now)
+        {
+            // A deadline can merely set the baseline or change input state. Let the view's dirty flag decide if it needs a frame.
+            animation = _chrome->AdvanceAnimation(now);
+        }
 
         // Marching ants: the dash steps one DIP every 120 ms while a non-empty outline shows and a frame can reach
         // the display; the wait below wakes for the next step, nothing else (RF-408).
-        DWORD waitTimeout = INFINITE;
-        if (_marchingAnts && _chrome && CanRenderHostFrame(state))
+        const bool marchingAnts = _marchingAnts && _chrome;
+        if (marchingAnts && canRender)
         {
-            const std::uint64_t now = GetTickCount64();
             const float phase       = MarchingAntsPhase(now);
             if (phase != _chrome->SelectionAntPhase())
             {
                 _chrome->SetSelectionAntPhase(phase);
                 InvalidateFrame();
             }
-            waitTimeout = MillisecondsToNextAntStep(now);
         }
         if (_chrome && _chrome->NeedsPreparation())
         {
@@ -434,7 +449,7 @@ int Application::Run(int showCommand) noexcept
         }
 
         state.frameInvalidated   = _frameInvalidated;
-        state.chromeAnimating    = _chrome && _chrome->NeedsAnimation();
+        state.chromeAnimating    = animation.kind == AnimationKind::Continuous;
         state.completionsPending = _jobs.HasUiWork();
         const auto frameAction   = SelectHostFrameAction(state);
         if (frameAction == HostFrameAction::DrainCompletions)
@@ -444,7 +459,8 @@ int Application::Run(int showCommand) noexcept
 
         if (frameAction == HostFrameAction::WaitForMessage)
         {
-            (void)WaitUntilMessage(waitTimeout);
+            const auto deadline = animation.kind == AnimationKind::Deadline ? std::optional{animation.dueTickMs} : std::nullopt;
+            (void)WaitUntilMessage(HostIdleTimeout(state, now, marchingAnts, deadline));
             continue;
         }
 
@@ -454,9 +470,10 @@ int Application::Run(int showCommand) noexcept
         }
 
         const ScopedUiTiming timing{UiTimingKind::Frame};
-        if (_chrome)
+        const std::uint64_t frameTick = GetTickCount64();
+        if (animation.kind == AnimationKind::Continuous || (animation.kind == AnimationKind::Deadline && animation.dueTickMs <= frameTick))
         {
-            (void)_chrome->AdvanceAnimation(GetTickCount64());
+            (void)_chrome->AdvanceAnimation(frameTick);
         }
         if (_layoutDirty)
         {
@@ -3175,6 +3192,7 @@ HRESULT Application::InitializeRenderer() noexcept
 HRESULT Application::InitializeChrome() noexcept
 {
     // Every chrome event lands on this Application (ChromeEvents).
+    const DxUi::Failure::Scope failureScope;
     auto chrome = std::unique_ptr<ChromeHost>(new (std::nothrow) ChromeHost(*this));
     if (! chrome)
     {
@@ -5994,6 +6012,12 @@ LRESULT Application::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
             }
             return 0;
         case WM_SETTINGCHANGE:
+            if (_chrome)
+            {
+                _chrome->RefreshUserSettings();
+            }
+            RefreshTheme();
+            break;
         case WM_THEMECHANGED:
         case WM_SYSCOLORCHANGE:
             // High contrast or the app mode changed: the palette follows (Specs/UI/UI_ApplicationChrome.md, Theme).
@@ -8460,6 +8484,22 @@ int Application::RunRenderingSelfTest() noexcept
         {Renderer::Stage::Present, DXGI_ERROR_DEVICE_REMOVED, L"Present"},
         {Renderer::Stage::Present, DXGI_ERROR_DEVICE_HUNG, L"Present"},
     }};
+    // Keep an old accessibility client and a held rail button across the first device loss.
+    // The old provider must become stale, the held button cannot commit, and the next paint publishes a fresh root.
+    frame();
+    wil::com_ptr_nothrow<IRawElementProviderFragmentRoot> oldProvider;
+    oldProvider            = _chrome->AccessibilityRoot();
+    const auto brushBounds = _chrome->ToolButtonBoundsDip(EditorTool::Brush);
+    const float pressScale = ChromeDpi() / 96.0f;
+    DxUi::PointerEvent held{.action  = DxUi::PointerAction::Down,
+                           .xPixels = (brushBounds.left + brushBounds.right) * 0.5f * pressScale,
+                           .yPixels = (brushBounds.top + brushBounds.bottom) * 0.5f * pressScale};
+    if (! oldProvider || ! _chrome->DispatchPointer(held))
+    {
+        SelfTestFailure(L"Device-loss fixture could not retain a provider and begin a rail press.\n");
+        return 5;
+    }
+    _chrome->SetJobProgress(true, 37);
     for (const auto& [stage, result, name] : recoveryCases)
     {
         std::printf("BEGIN rendering.device-recovery stage=%u result=%#010x\n", static_cast<unsigned>(stage), static_cast<unsigned>(result));
@@ -8484,6 +8524,22 @@ int Application::RunRenderingSelfTest() noexcept
                                                      _composition.CanvasSurfaceBytes());
             SelfTestFailure(message.c_str());
             return 5;
+        }
+        if (stage == Renderer::Stage::ChromePrepare)
+        {
+            wil::com_ptr_nothrow<IRawElementProviderFragment> staleFocus;
+            auto* freshRoot = _chrome->AccessibilityRoot();
+            held.action     = DxUi::PointerAction::Up;
+            (void)_chrome->DispatchPointer(held);
+            if (oldProvider->GetFocus(staleFocus.put()) != UIA_E_ELEMENTNOTAVAILABLE || staleFocus || ! freshRoot || freshRoot == oldProvider.get() ||
+                _tool != EditorTool::Move || ! _chrome->JobProgressVisible())
+            {
+                SelfTestFailure(
+                    L"Device replacement retained a stale provider or rail press instead of renewing accessibility and applying deferred progress.\n");
+                return 5;
+            }
+            oldProvider.reset();
+            _chrome->SetJobProgress(false, std::nullopt);
         }
     }
     // DxUi API revision 4: chrome Prepare's E_ABORT is a frame a callback superseded, not a failure. The retired frame

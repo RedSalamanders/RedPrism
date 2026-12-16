@@ -198,82 +198,68 @@ $triplet = if ($Platform -eq 'ARM64') { 'arm64-windows' } else { 'x64-windows' }
 $share = Join-Path $repoRoot ".build\vcpkg_installed\$scope\$triplet\share"
 $notices = Join-Path $stage 'ThirdPartyNotices'
 New-Item -ItemType Directory -Path $notices -Force | Out-Null
+Import-Module (Join-Path $repoRoot 'Build/PackageNotices.psm1') -Force
+$packageNoticeHashes = Write-RedPrismPackageNoticeIndex -Repository $repoRoot -Stage $stage
 foreach ($port in 'yyjson', 'libzip', 'zlib', 'clipper2', 'wil') {
     $copyright = Join-Path $share "$port\copyright"
-    if (Test-Path -LiteralPath $copyright) {
-        Copy-Item -LiteralPath $copyright -Destination (Join-Path $notices "$port.txt")
-    } else {
-        Write-Warning "No vcpkg copyright file for $port under $share"
-    }
+    Copy-Item -LiteralPath $copyright -Destination (Join-Path $notices "$port.txt")
+    $packageNoticeHashes["ThirdPartyNotices/$port.txt"] = (Get-FileHash -LiteralPath $copyright -Algorithm SHA256).Hash
 }
-Copy-Item -LiteralPath (Join-Path $repoRoot 'ThirdParty\Lucide\LICENSE') -Destination (Join-Path $notices 'lucide.txt')
-Copy-Item -LiteralPath (Join-Path $repoRoot 'ThirdParty/RedMonitor/LICENSE.txt') -Destination (Join-Path $notices 'redmonitor.txt')
-Copy-Item -LiteralPath (Join-Path $repoRoot 'ThirdParty/Notices/InheritedCode.txt') -Destination (Join-Path $notices 'inherited-code.txt')
-
 # Keep the linked DxUi library's notices with the package and bind them to its production input.
-$dxUiNoticeHashes = [ordered]@{}
 if ($null -ne $sdk) {
-    Copy-Item -LiteralPath (Join-Path $sdk.SdkRoot 'licenses') -Destination (Join-Path $notices 'DxUiSdk') -Recurse
+    $sdkNotices = Join-Path $sdk.SdkRoot 'licenses'
+    Copy-Item -LiteralPath $sdkNotices -Destination (Join-Path $notices 'DxUiSdk') -Recurse
+    foreach ($notice in Get-ChildItem -LiteralPath $sdkNotices -File -Recurse) {
+        $relative = [IO.Path]::GetRelativePath($sdkNotices, $notice.FullName).Replace('\', '/')
+        $packageNoticeHashes["ThirdPartyNotices/DxUiSdk/$relative"] = (Get-FileHash -LiteralPath $notice.FullName -Algorithm SHA256).Hash
+    }
 } else {
     $dxUiLock = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'Dependencies/DxUi.lock.json') | ConvertFrom-Json
     Import-Module (Join-Path $repoRoot 'Build/DxUiPaths.psm1') -Force
     $dxUiSource = Get-DxUiSourcePath -DependencyRoot (Join-Path $repoRoot '.build/dependencies/DxUi') -Commit $dxUiLock.commit
     $noticeFiles = [ordered]@{
-        'dxui.txt'                    = 'LICENSE.txt'
-        'dxui-katex.txt'              = 'docs/licenses/katex.txt'
-        'dxui-rapidyaml.txt'          = 'docs/licenses/rapidyaml.txt'
-        'dxui-rapidyaml-bundled.txt'  = 'docs/licenses/rapidyaml-bundled.txt'
-        'dxui-tomlplusplus.txt'       = 'docs/licenses/tomlplusplus.txt'
-        'dxui-unicode.txt'            = 'ThirdParty/Unicode/17.0.0/LICENSE.txt'
-        'dxui-whatwg.txt'             = 'ThirdParty/Markdown/whatwg-2026-10-18/LICENSE.txt'
+        'dxui.txt'              = 'LICENSE.txt'
+        'dxui-wil.txt'          = 'docs/licenses/WIL.txt'
+        'dxui-katex.txt'        = 'docs/licenses/katex.txt'
+        'dxui-libfyaml.txt'     = 'ThirdParty/libfyaml/0.9.4/LICENSE'
+        'dxui-libfyaml-xxhash.txt' = 'ThirdParty/libfyaml/0.9.4/LICENSE-xxHash.txt'
+        'dxui-tomlplusplus.txt' = 'docs/licenses/tomlplusplus.txt'
+        'dxui-unicode.txt'      = 'docs/licenses/Unicode.txt'
+        'dxui-whatwg.txt'       = 'docs/licenses/WHATWG.txt'
     }
     $sourceCommit = & git -C $dxUiSource rev-parse HEAD
     if ($LASTEXITCODE -ne 0 -or $sourceCommit -cne $dxUiLock.commit) {
         throw "The DxUi notice checkout does not match the production pin $($dxUiLock.commit)."
     }
-    $noticeChanges = & git -C $dxUiSource status --porcelain --untracked-files=no -- @($noticeFiles.Values)
+    $noticeChanges = & git -C $dxUiSource status --porcelain --untracked-files=no -- 'THIRD-PARTY-NOTICES.md' @($noticeFiles.Values)
     if ($LASTEXITCODE -ne 0 -or $noticeChanges) {
         throw "The pinned DxUi notices contain local changes under $dxUiSource."
     }
+    $noticeLinks = @{}
     foreach ($name in $noticeFiles.Keys) {
         $sourceFile = Join-Path $dxUiSource $noticeFiles[$name]
         Copy-Item -LiteralPath $sourceFile -Destination (Join-Path $notices $name) -ErrorAction Stop
-        $dxUiNoticeHashes[$name] = (Get-FileHash -LiteralPath $sourceFile -Algorithm SHA256).Hash
+        $packageNoticeHashes["ThirdPartyNotices/$name"] = (Get-FileHash -LiteralPath $sourceFile -Algorithm SHA256).Hash
+        $noticeLinks[$noticeFiles[$name]] = $name
     }
+    $sourceNotice = [IO.File]::ReadAllText((Join-Path $dxUiSource 'THIRD-PARTY-NOTICES.md'))
+    $packagedNotice = Convert-RedPrismPackageNoticeLinks -Text $sourceNotice -LocalLinks $noticeLinks `
+        -SourceRoot "$($dxUiLock.repository)/blob/$($dxUiLock.commit)"
+    $noticePath = Join-Path $notices 'dxui-components.md'
+    [IO.File]::WriteAllText($noticePath, $packagedNotice)
+    $packageNoticeHashes['ThirdPartyNotices/dxui-components.md'] = (Get-FileHash -LiteralPath $noticePath -Algorithm SHA256).Hash
 }
 
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\README.md') -Destination (Join-Path $stage 'README.md')
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\usage.md') -Destination (Join-Path $stage 'usage.md')
 $settingsSchema = Join-Path $repoRoot 'Specs/SettingsStore.schema.json'
 Copy-Item -LiteralPath $settingsSchema -Destination (Join-Path $stage 'SettingsStore.schema.json')
-Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE.txt') -Destination (Join-Path $stage 'LICENSE.txt')
-Copy-Item -LiteralPath (Join-Path $repoRoot 'THIRD-PARTY-NOTICES.md') -Destination (Join-Path $stage 'THIRD-PARTY-NOTICES.md')
 
 # ── ZIP + checksum ───────────────────────────────────────────────────────────
 $zipPath = Join-Path $OutputDirectory "$packageName.zip"
 Remove-Item -LiteralPath $zipPath, "$zipPath.sha256" -ErrorAction SilentlyContinue
 Compress-Archive -LiteralPath $stage -DestinationPath $zipPath -CompressionLevel Optimal
-if ($dxUiNoticeHashes.Count) {
-    $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
-    try {
-        foreach ($name in $dxUiNoticeHashes.Keys) {
-            $entry = $archive.GetEntry("$packageName/ThirdPartyNotices/$name")
-            if ($null -eq $entry) {
-                throw "The package is missing the pinned DxUi notice $name."
-            }
-            $stream = $entry.Open()
-            try {
-                if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -cne $dxUiNoticeHashes[$name]) {
-                    throw "The packaged DxUi notice $name differs from its pinned source."
-                }
-            } finally {
-                $stream.Dispose()
-            }
-        }
-    } finally {
-        $archive.Dispose()
-    }
-}
+Assert-RedPrismPackageNoticeArchive -ZipPath $zipPath -PackageName $packageName -ExpectedHashes $packageNoticeHashes
 $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$zipPath.sha256", "$hash *$packageName.zip`n")
 

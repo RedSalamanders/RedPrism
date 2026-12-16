@@ -23,7 +23,9 @@ inline constexpr std::size_t kKeepNewest   = 10;   // post-adoption dumps kept b
 // Writes <directory>\RedPrism-report-<UTC file time>-<pid>.dmp for the running process, with the exception when given
 // (a snapshot without one). Creates the directory tree. Uses no heap, so an exception filter may call it.
 // `pathOut` receives the file written; false leaves nothing behind.
-[[nodiscard]] bool WriteMiniDump(const wchar_t* directory, _EXCEPTION_POINTERS* exception, wchar_t* pathOut, std::size_t pathCapacity) noexcept;
+// A diagnostic writer on another thread supplies the original faulting thread's ID.
+[[nodiscard]] bool WriteMiniDump(
+    const wchar_t* directory, _EXCEPTION_POINTERS* exception, wchar_t* pathOut, std::size_t pathCapacity, DWORD faultingThreadId = 0) noexcept;
 
 // Atomically publishes <directory>\pending.txt holding the completed dump path as UTF-8.
 [[nodiscard]] bool RecordPending(const wchar_t* directory, const wchar_t* dumpPath) noexcept;
@@ -40,6 +42,10 @@ std::size_t PruneDumps(const std::wstring& directory, std::size_t keep);
 // std::terminate and abort each write a dump into `directory`, record it as pending and end the process with the
 // exception code (0xE0000001 terminate, 0xE0000002 invalid parameter, 0xE0000003 pure call, 0xE0000004 abort).
 [[nodiscard]] HRESULT InstallCrashHandler(const wchar_t* directory, bool workerProbe = false) noexcept;
+
+// Shares the installed handler's single dump writer and pending marker. DxUi's reporter supplies the original
+// faulting thread ID and invokes this on its prestarted diagnostic thread.
+[[nodiscard]] HRESULT WriteFatalReport(_EXCEPTION_POINTERS* exception, DWORD faultingThreadId) noexcept;
 
 // The UCRT terminate handler is per-thread. Private-pool callbacks call this before user code; it installs
 // nothing unless the process crash handler was installed (in-process HostTests keep their normal handlers).

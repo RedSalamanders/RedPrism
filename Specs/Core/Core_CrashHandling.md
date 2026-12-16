@@ -105,3 +105,9 @@ preservation of legacy and unrelated files, and a real minidump in an isolated f
 marker is claimed once for both current and legacy dumps, rejects a path outside the store and refuses an
 empty directory. It exercises rejected path forms and a dump and marker at the configured length boundary.
 The crash probes exercise the installed filter end to end.
+
+The test-enabled `--crash-probe <directory> --crash-probe-dxui` route installs the ordinary crash handler and the
+EXE-owned DxUi protocol 2 reporter, then triggers a DxUi contract fault before creating an application window.
+The prestarted diagnostic writer uses the installed handler's dump election and pending marker. The Runtime
+runner checks one dump and marker and checks that the minidump's exception stream records the original faulting
+thread and the current DxUi contract exception code `0xe0445855`.

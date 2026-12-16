@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project>
+  <Import Project="$(MSBuildThisFileDirectory)Build/NativeBuildPolicy.props" />
   <PropertyGroup>
     <RequiredMsvcToolsVersion>14.52</RequiredMsvcToolsVersion>
     <SolutionDir Condition="'$(SolutionDir)'==''">$(MSBuildThisFileDirectory)</SolutionDir>
@@ -20,6 +21,7 @@
     <RedPrismVcpkgTriplet Condition="'$(Platform)'=='x64' and '$(Configuration)'=='ASan Debug'">x64-windows-asan</RedPrismVcpkgTriplet>
     <RedPrismVcpkgTriplet Condition="'$(Platform)'=='ARM64' and '$(Configuration)'=='ASan Debug'">arm64-windows-asan</RedPrismVcpkgTriplet>
     <RedPrismVcpkgTriplet Condition="'$(RedPrismVcpkgTriplet)'==''">x64-windows</RedPrismVcpkgTriplet>
+    <NativeBuildVcpkgTriplet>$(RedPrismVcpkgTriplet)</NativeBuildVcpkgTriplet>
     <VcpkgManifestRoot>$(MSBuildThisFileDirectory)</VcpkgManifestRoot>
     <VcpkgInstalledDir>$(RedPrismBuildRoot)vcpkg_installed\$(RedPrismVcpkgPlatformScope)\</VcpkgInstalledDir>
     <VcpkgEnabled>false</VcpkgEnabled>

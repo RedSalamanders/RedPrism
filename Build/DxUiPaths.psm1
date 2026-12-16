@@ -88,14 +88,24 @@ function Get-DxUiSourcePath {
 
 function Get-DxUiNativePolicyFields {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$RepoRoot)
-    $parts=foreach($relative in @('Build/NativeBuildPolicy.targets','Build/PinnedDxUiPolicy.targets')){
-        $relative+[char]10+[IO.File]::ReadAllText((Join-Path $RepoRoot $relative)).Replace([string][char]13,'')
+    param([Parameter(Mandatory)][string]$RepoRoot,
+          [Parameter(Mandatory)][string]$DxUiRoot)
+    $files = @('Build/NativeBuildPolicy.props', 'Build/NativeBuildPolicy.targets')
+    $parts = foreach ($relative in $files) {
+        $producer = [IO.File]::ReadAllText((Join-Path $DxUiRoot $relative)).Replace("`r`n", "`n")
+        $consumer = [IO.File]::ReadAllText((Join-Path $RepoRoot $relative)).Replace("`r`n", "`n")
+        if ($producer -cne $consumer) {
+            throw "RedPrism and pinned DxUi native build policy differ in $relative. Review and synchronize the shared policy with the pin."
+        }
+        "$relative`n$producer"
     }
-    $sha=[Security.Cryptography.SHA256]::Create()
-    try{$digest=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($parts -join [string][char]10))))).Replace('-','').ToLowerInvariant()}
-    finally{$sha.Dispose()}
-    return [ordered]@{nativeBuildPolicy='Wall-noWX-DebugZI-ASanZi-ReleaseICF-v1';nativeBuildPolicySha256=$digest}
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($parts -join "`n"))))).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+    return [ordered]@{ producerNativeBuildPolicySha256 = $digest }
 }
 
 Export-ModuleMember -Function Get-DxUiSourcePath,Initialize-DxUiOutputRoot,Read-DxUiResolvedOutputRoot,Get-DxUiNativePolicyFields

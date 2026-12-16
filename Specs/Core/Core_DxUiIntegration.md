@@ -1,7 +1,7 @@
 # DxUi integration
 
 Status: current normative consumer contract
-Last reviewed: 2026-11-02
+Last reviewed: 2026-12-15
 Owner: `restore-dxui.ps1`, `Build/DxUiRestore.psm1`, `Build/DxUiOutputPath.psm1`, `Dependencies/DxUi.lock.json`, `RedPrism/ChromeHost.*`, `build.ps1` provenance
 
 ## Scope
@@ -47,28 +47,18 @@ live hosted-origin acceptance. The workflow selection belongs to Build_UnifiedCI
 
 ## Pin and restore
 
-`Dependencies/DxUi.lock.json` identifies `https://github.com/RedSalamanders/DxUi`, current candidate commit
-`f2e328a0a26a18ca66bf4b2aea77bf010c9515e1`, API revision 4, and lock target `["DxUi"]`. It is DxUi `main` at the
-merge of DxUi PR #161, a documentation-only descendant of the consumer upgrade guide (`5fc4d4c3`, PR #160, DxUi
-`docs/upgrade.md`) and of the 2 November 2026 runtime delivery `6df17007875ae731a3808b475b10bd056328bbdf`
-(PR #159), so its native inputs are that delivery's. DxUi `ci.yml` passed on it. `restore-dxui.ps1` requires API
-revision 4 (`$requiredApiRevision`). C++ object layouts changed under the same revision number: DxUi and every
-RedPrism module that includes its headers MUST be rebuilt from the matching headers and library
-(`build.ps1 -Rebuild` for each configuration); an unchanged revision does not establish binary compatibility. The
-qualification record for this pin is [`DxUiRevision4_2026-11-02.md`](../TestRuns/DxUiRevision4_2026-11-02.md).
-Never treat a successful restore as product qualification.
+The [lock](../../Dependencies/DxUi.lock.json) selects API revision 6 on producer commit
+`f967fdff5210147a8a6ee5401da58198cd3f18f4`, which passed
+[DxUi native Release qualification](https://github.com/RedSalamanders/DxUi/actions/runs/49153067372).
+`restore-dxui.ps1` requires the canonical repository, a complete commit, API revision 6 and the single `DxUi`
+target. RedPrism has its own qualification gates. Rebuild the complete product closure against matching headers and
+archive whenever the pin changes, even when the numeric API revision stays the same.
 
-The pin replaces the API revision 3 maintenance pin `a059e07c39c58cbf5218c34f7b9f1a9ac29baf3b` (DxUi
-`ej/wall-compat-redprism-20261028`, never an ancestor of DxUi `main`), so the product now also takes DxUi `main`
-fixes that branch lacked, among them the keyboard and UI Automation cancel of pending menu hover timers (DxUi
-`762983a0`, DX-2 in `DeliveryReview_2026-10-31.md`). That pin is the rollback. A rollback restores the lock **and** this
-change's adapter together: `$requiredApiRevision = 3`, and the revision-4 adapter lines that do not compile against
-revision 3 headers (the `PointerAction::MiddleDown`/`MiddleUp` cases in `Application::OnPointer` and the
-`TreeItemData::badgeIsDot` writes in `ChromeHost`) go with it; then rebuild the whole closure against the rollback
-headers and library. Never mix the old archive with new-pin headers or objects. The first revision 3 pin
-(`271bd54`) is recorded in [`DxUiRevision3_2026-10-01.md`](../TestRuns/DxUiRevision3_2026-10-01.md), the `a059e07c`
-candidate in the NativeBuildPolicyCoherence plan, and the pins between them in this file's history and the P1 test
-runs that name them. `build.ps1` runs
+The rollback is API revision 4 at `f2e328a0a26a18ca66bf4b2aea77bf010c9515e1`. Its
+[qualification record](../TestRuns/DxUiRevision4_2026-11-02.md) applies to that product and dependency revision.
+A rollback restores the lock, restore guard, adapter, build policy and package notices together before rebuilding
+the closure. Older revisions are recorded in the historical qualification notes and this file's history.
+`build.ps1` runs
 `restore-dxui.ps1` for the selected platform after vcpkg. Restore clones that exact commit under
 `.build/dependencies/DxUi/source/<commit-prefix16>` (from the sibling checkout when it already has the commit, else from the
 public repository) and isolates vcpkg/library outputs under a fingerprint. It never checks out, resets, or edits a
@@ -82,6 +72,10 @@ nonempty unmarked cache MUST fail without overwriting the marker. An empty folde
 `DxUi.resolved.<Platform>.props` supplies the actual `DxUiConsumerOutputRoot` to both MSBuild and provenance.
 Provenance MUST validate that literal absolute root and its marker, then bind the linker command to the archive
 under that root. It MUST NOT reconstruct the archive location from a full fingerprint or assume a folder width.
+Restore compares the consumer and producer copies of the shared native policy props and targets after normalizing line
+endings. It fingerprints the producer copies alongside the producer's toolchain and source identity, and provenance
+rechecks that digest. The archive imports its own policy. The pinned producer's `DxUi.Consumer.targets` forwards the
+selected toolset and whole-program optimization setting from the consumer.
 
 The clone (`Build/DxUiRestore.psm1`) is a sparse checkout of the pinned commit that leaves out `Measurements/`,
 `docs/gallery` and `Specs/`. A build, `Tools/validate_consumer.ps1`, `Tools/ConsumerBuild.psm1` and DxUi's `vcpkg-install.ps1`
@@ -148,6 +142,22 @@ used before (`+ 0x06A` to `+ 0x06D`, `+ 0x214` to `+ 0x219`, `+ 0x539`). Its nat
 
 The application owns the HWND, D3D11 device, swap chain, and Present. `DxUi::GraphicsDevice::Create` borrows that
 device. `EmbeddedHost` owns no HWND, swap chain, worker, or periodic timer.
+
+The EXE installs DxUi failure protocol 2 after COM initialization and before creating any chrome or running hidden
+fixtures. Construction of the host and its control tree occurs inside a failure scope. The EXE keeps a prestarted
+writer and the faulting thread's original exception and context for its existing local crash dump and pending marker.
+Application shutdown joins workers and retires the embedded view and its accessibility site. The EXE then uninstalls
+the process hooks on the original thread. A busy uninstall drains retained UI Automation providers with COM and
+the reporter alive. The EXE owns process-wide provider disconnect.
+
+The application clock is `GetTickCount64` for attachment callbacks and advances. The owner loop uses the view's
+`None`, `Continuous` and `Deadline` requests to choose its next action. Continuous work follows swap-chain frame pacing.
+A deadline advances only when due and presents only if the view also needs preparation or the frame is already dirty.
+Idle waiting combines the next chrome deadline with the selection outline step and keeps the normal message, job and
+observation wakes. Hidden, minimized, cloaked and suspended presentations pause the embedded view and use event wakes.
+`WM_SETTINGCHANGE` refreshes the live view's cached user settings, including hover and caret timing, and reapplies the
+application palette. Device replacement retires the old accessibility site and press, then republishes a new site on
+the next prepared frame.
 
 Direct2D objects the host keeps for its own drawing live only while the chrome is attached to the device they were
 made on. The rail's Lucide SVG documents (`LucideToolButton`, `DrawLucideSvg`) are the one process-wide cache:

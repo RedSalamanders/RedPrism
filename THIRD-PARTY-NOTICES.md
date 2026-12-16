@@ -11,11 +11,12 @@ it is distributed.
 - **DxUi**, at the commit in [Dependencies/DxUi.lock.json](Dependencies/DxUi.lock.json), copyright (c) 2026
   RedSalamander, MIT; its license ships as `ThirdPartyNotices\dxui.txt`. That revision compiles in WIL (below); toml++
   3.4.0, Mark Gillard, MIT; a math symbol table derived from KaTeX 0.16.11, Khan Academy and contributors, MIT;
-  rapidyaml 0.16.0, Joao Paulo Magalhaes, MIT, with its bundled debugbreak (Scott Tsai, BSD 2-Clause) and fast_float
-  (MIT) notices; tables generated from Unicode 17.0.0, copyright Unicode, Inc., Unicode License V3; and an HTML
+  libfyaml 0.9.4, MIT, and its bundled xxHash, BSD 2-Clause; tables generated from Unicode 17.0.0, copyright Unicode,
+  Inc., Unicode License V3; and an HTML
   named-character table from the WHATWG snapshot of 18 October 2026, copyright WHATWG (Apple, Google, Mozilla,
   Microsoft), BSD 3-Clause for code and CC BY 4.0. Source builds ship the full notices from that revision in
-  `ThirdPartyNotices\\dxui-*.txt`. SDK builds ship the verified SDK notice bundle under `ThirdPartyNotices\\DxUiSdk`.
+  `ThirdPartyNotices`, with links to the local license files in `dxui-components.md`.
+  SDK builds ship the verified SDK notice bundle under `ThirdPartyNotices\DxUiSdk`.
 - The **RedMonitor** client header, at the commit in [Dependencies/RedMonitor.lock.json](Dependencies/RedMonitor.lock.json),
   copyright (c) 2026 RedSalamander, MIT. Its [notice](ThirdParty/RedMonitor/LICENSE.txt) ships as
   `ThirdPartyNotices\redmonitor.txt`.

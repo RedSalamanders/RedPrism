@@ -35,9 +35,9 @@ Its deferred rows RF-1003, RF-1004 and RF-1115 belong to `UiNeverBlocks_2026-09-
 
 - **ACTIVE**: [Delivery review 2026-10-31](DeliveryReview_2026-10-31.md) — DX-2's fix arrived with the API-revision-4 pin (2 November); its product acceptance has not run. This file does not say the product has no other defect. Run DX-2's menu hover-timer acceptance on the product. Owning specs: `Core_DxUiIntegration`.
 
-- **DECISION**: [DxUi follow-ups: pin update, Tree multi-select, registered host messages, vcpkg toolset and pin restore](DxUiFollowUps_2026-10-01.md) — Lock is `f2e328a0`, API revision 4, which has Tree multi-select (DxUi #35). Decide where the editor uses Tree multi-select. The `271bd54` pin step is historical. Owning specs: `Core_DxUiIntegration`, `Build_Toolchain`.
+- **DECISION**: [DxUi follow-ups: pin update, Tree multi-select, registered host messages, vcpkg toolset and pin restore](DxUiFollowUps_2026-10-01.md) — Decide where the editor uses Tree multi-select. The pin steps are historical. Owning specs: `Core_DxUiIntegration`, `Build_Toolchain`.
 
-- **HOLD**: [P1 — Responsive raster editor delivery milestone](UiNeverBlocks_2026-09-22.md) — since 21 October 2026. Nine delivery gates in that file remain open. The saved continuation names another machine and DxUi pin `8e899407`; the lock on this main is `f2e328a0` (API revision 4). Responsive editor milestone. Do not resume from the saved machine paths. Owning specs: `Core_PerformanceAndResources`, `Core_Architecture`, `Document_*`, `Rendering_*`, `IO_*`, `UI_*`, `Testing_Validation`.
+- **HOLD**: [P1 — Responsive raster editor delivery milestone](UiNeverBlocks_2026-09-22.md) — since 21 October 2026. Nine delivery gates in that file remain open. The saved continuation names another machine and an older DxUi pin. Use the current lock and source-bound evidence when resuming. Owning specs: `Core_PerformanceAndResources`, `Core_Architecture`, `Document_*`, `Rendering_*`, `IO_*`, `UI_*`, `Testing_Validation`.
 
 - **HOLD**: [Ordered selection workers (P1.6)](SelectionWorkers_2026-10-01.md) — with P1. P1.6 selection workers. Ordinary activation stays off. Owning specs: `Document_Tools`, `Document_Model`, `Document_History`, `Core_PerformanceAndResources`, `Rendering_Composition`, `Testing_Validation`.
 

@@ -589,9 +589,16 @@ public:
     bool DispatchPointer(const DxUi::PointerEvent& event) noexcept;
     bool DispatchKey(UINT virtualKey, bool down, UINT modifiers = 0) noexcept;
     bool DispatchCharacter(wchar_t character, UINT modifiers = 0) noexcept;
-    bool AdvanceAnimation(uint64_t nowTickMs) noexcept;
+    [[nodiscard]] DxUi::EmbeddedAnimationRequest AdvanceAnimation(uint64_t nowTickMs) noexcept;
     [[nodiscard]] bool NeedsPreparation() const noexcept;
-    [[nodiscard]] bool NeedsAnimation() const noexcept;
+    [[nodiscard]] DxUi::EmbeddedAnimationRequest GetAnimationRequest() const noexcept;
+    void RefreshUserSettings() noexcept;
+#if defined(ENABLE_TESTS)
+    [[nodiscard]] uint64_t UserSettingsRefreshCountForTest() const noexcept
+    {
+        return _userSettingsRefreshCount;
+    }
+#endif
     [[nodiscard]] DxUi::EmbeddedStatistics Statistics() const noexcept;
     // What the chrome wrote for the Application's pushes (RF-1001), for the self-test's steady-state checks: each
     // count is one push that changed something, never one that found its region as it was.
@@ -906,6 +913,7 @@ private:
 
     HRESULT BindDevice(ID3D11Device* device) noexcept;
     HRESULT Build() noexcept;
+    void EndPointerPress() noexcept;
     void Arrange() noexcept;
     void ArrangePicker() noexcept;
     void ArrangeNotice() noexcept;
@@ -1064,6 +1072,10 @@ private:
     std::shared_ptr<DxUi::GraphicsDevice> _graphics;
     void* _requestContext                 = nullptr;
     void (*_requestFrame)(void*) noexcept = nullptr;
+    bool _visible                         = false;
+#if defined(ENABLE_TESTS)
+    uint64_t _userSettingsRefreshCount = 0;
+#endif
     HWND _owner                           = nullptr;
     DxUi::ThemePalette _palette           = RedPrism::MakeRedPrismThemePalette(true);
     wil::com_ptr_nothrow<WindowAccessibilityRoot> _accessibilityRoot;

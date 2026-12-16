@@ -19,6 +19,7 @@ Set-StrictMode -Version Latest
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Import-Module (Join-Path $repo 'Build/DxUiRestore.psm1') -Force
+Import-Module (Join-Path $repo 'Build/DxUiPaths.psm1') -Force
 $fixtureParent = [IO.Path]::GetFullPath((Join-Path $repo '.build/BuildProcessTests')).TrimEnd('\') + '\'
 $fixture = Join-Path $fixtureParent ('DxUiRestore-' + [guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $fixture -Force)
@@ -98,6 +99,33 @@ function Assert-RestoredCleanly([string] $Destination, [string] $Commit, [string
 }
 
 try {
+    $wrongRevision = Join-Path $fixture 'unsupported-api'
+    [void][IO.Directory]::CreateDirectory((Join-Path $wrongRevision 'Build'))
+    [void][IO.Directory]::CreateDirectory((Join-Path $wrongRevision 'Dependencies'))
+    Copy-Item -LiteralPath (Join-Path $repo 'restore-dxui.ps1') -Destination $wrongRevision
+    Copy-Item -LiteralPath (Join-Path $repo 'Build/DxUiPaths.psm1') -Destination (Join-Path $wrongRevision 'Build')
+    $oldLock = '{"repository":"https://github.com/RedSalamanders/DxUi","commit":"f2e328a0a26a18ca66bf4b2aea77bf010c9515e1","apiRevision":4,"targets":["DxUi"]}'
+    [IO.File]::WriteAllText((Join-Path $wrongRevision 'Dependencies/DxUi.lock.json'), $oldLock)
+    $rejected = $false
+    try { & (Join-Path $wrongRevision 'restore-dxui.ps1') }
+    catch { $rejected = $_.Exception.Message -like '*exact commit, API revision 6 and single DxUi target*' }
+    Assert-True ($rejected -and -not (Test-Path -LiteralPath (Join-Path $wrongRevision '.build'))) 'API 4 was not refused before dependency writes.'
+    Write-Host 'PASS dxui-restore.unsupported-api-refused-before-restore'
+
+    $policy = Join-Path $fixture 'producer-policy'
+    [void][IO.Directory]::CreateDirectory((Join-Path $policy 'Build'))
+    foreach ($relative in @('Build/NativeBuildPolicy.props', 'Build/NativeBuildPolicy.targets')) {
+        Copy-Item -LiteralPath (Join-Path $repo $relative) -Destination (Join-Path $policy $relative)
+    }
+    $identity = Get-DxUiNativePolicyFields -RepoRoot $repo -DxUiRoot $policy
+    Assert-True ($identity.producerNativeBuildPolicySha256 -cmatch '^[0-9a-f]{64}$') 'The source identity lacks the pinned producer policy digest.'
+    [IO.File]::AppendAllText((Join-Path $policy 'Build/NativeBuildPolicy.targets'), '<!-- different producer policy -->')
+    $rejected = $false
+    try { [void](Get-DxUiNativePolicyFields -RepoRoot $repo -DxUiRoot $policy) }
+    catch { $rejected = $_.Exception.Message -like '*pinned DxUi native build policy differ in Build/NativeBuildPolicy.targets*' }
+    Assert-True $rejected 'A changed producer native policy was accepted.'
+    Write-Host 'PASS dxui-restore.changed-producer-policy-refused'
+
     # The shape of the DxUi tree the restore sees: tracked paths of 148 to 175 characters under the three directories the
     # restore leaves out, and a deep tracked path in src, which is kept.
     $deep = 'Deep-Directory-Name-For-Long-Path-Checks'

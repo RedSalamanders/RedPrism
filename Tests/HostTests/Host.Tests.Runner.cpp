@@ -235,6 +235,7 @@ void TestCommandLine() noexcept
     Expect(RedPrismFindSwitch(L"--dpi") != nullptr, "cli.dpi");
     Expect(RedPrismFindSwitch(L"--demo") != nullptr, "cli.demo");
     Expect(RedPrismFindSwitch(L"--crash-probe-worker") != nullptr, "cli.crash-probe-worker");
+    Expect(RedPrismFindSwitch(L"--crash-probe-dxui") != nullptr, "cli.crash-probe-dxui-catalog");
     Expect(RedPrismFindSwitch(L"--no-such") == nullptr, "cli.unknown-switch");
 
     wchar_t scanMarker[]                            = L"--";
@@ -485,6 +486,15 @@ void TestCommandLine() noexcept
     parsed                        = {};
     Expect(! RedPrismParseCommandLine(probeWorkerNoProbe, 2, parsed, &error) && error != nullptr && std::wstring_view{error} == L"--crash-probe-worker",
            "cli.crash-probe-worker-needs-probe");
+    wchar_t probeDxUiSwitch[] = L"--crash-probe-dxui";
+    wchar_t* probeDxUiArgs[]{probeArgs[0], probeArgs[1], probeArgs[2], probeDxUiSwitch};
+    Expect(RedPrismParseCommandLine(probeDxUiArgs, 4, parsed, &error) && parsed.crashProbeDxUi && ! parsed.crashProbeWorker, "cli.crash-probe-dxui");
+    wchar_t* probeDxUiNoDirectory[]{probeArgs[0], probeDxUiSwitch};
+    Expect(! RedPrismParseCommandLine(probeDxUiNoDirectory, 2, parsed, &error) && error && std::wstring_view{error} == L"--crash-probe-dxui",
+           "cli.crash-probe-dxui-needs-directory");
+    wchar_t* conflictingCrashProbes[]{probeArgs[0], probeWorkerSwitch, probeDxUiSwitch, probeArgs[1], probeArgs[2]};
+    Expect(! RedPrismParseCommandLine(conflictingCrashProbes, 5, parsed, &error) && error && std::wstring_view{error} == L"--crash-probe-dxui",
+           "cli.crash-probe-dxui-excludes-worker-probe");
     wchar_t selectionValue[] = L"selection";
     wchar_t* selectionArgs[] = {const_cast<wchar_t*>(L"RedPrism.exe"), demoSwitch, selectionValue};
     parsed                   = {};

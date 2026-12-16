@@ -11,6 +11,9 @@
 #include "WorkerPool.h"
 #include "resource.h"
 
+#include <DxUi/Failure.h>
+#include <UIAutomation.h>
+#include <algorithm>
 #include <atomic>
 #include <crtdbg.h>
 #include <cstdio>
@@ -27,8 +30,138 @@
 
 #include <wil/resource.h>
 
+#pragma comment(lib, "uiautomationcore.lib")
+
 namespace
 {
+// RedPrism links DxUi only in this EXE. Its reporter retains the original fault on the crashing thread
+// while the prestarted writer uses the existing local minidump and pending marker.
+class DxUiFailureRuntime final
+{
+public:
+    DxUiFailureRuntime() noexcept                            = default;
+    DxUiFailureRuntime(const DxUiFailureRuntime&)            = delete;
+    DxUiFailureRuntime& operator=(const DxUiFailureRuntime&) = delete;
+    ~DxUiFailureRuntime() noexcept
+    {
+        const HRESULT retired = Retire();
+        if (FAILED(retired))
+            DxUi::Failure::FailContract(retired);
+        if (_writer)
+        {
+            (void)SetEvent(_stop.get());
+            (void)WaitForSingleObject(_writer.get(), INFINITE);
+        }
+    }
+
+    [[nodiscard]] HRESULT Start() noexcept
+    {
+        static_assert(DxUi::Failure::ProtocolVersion == 2u);
+        _stop.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        if (! _stop)
+            return HRESULT_FROM_WIN32(GetLastError());
+        _request.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+        if (! _request)
+            return HRESULT_FROM_WIN32(GetLastError());
+        _complete.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        if (! _complete)
+            return HRESULT_FROM_WIN32(GetLastError());
+        _writer.reset(CreateThread(nullptr, 0, WriteReport, this, 0, nullptr));
+        if (! _writer)
+            return HRESULT_FROM_WIN32(GetLastError());
+        return _hooks.Install(Report, this);
+    }
+
+private:
+    [[nodiscard]] static HRESULT Report(void* context, const DxUi::Failure::Record& record) noexcept
+    {
+        auto& self = *static_cast<DxUiFailureRuntime*>(context);
+        if (self._reporting.exchange(true, std::memory_order_acq_rel))
+            return HRESULT_FROM_WIN32(ERROR_BUSY);
+        self._record = record;
+        self._recordReady.store(true, std::memory_order_release);
+        if (! SetEvent(self._request.get()))
+            return HRESULT_FROM_WIN32(GetLastError());
+        const DWORD waited = WaitForSingleObject(self._complete.get(), 15000);
+        if (waited != WAIT_OBJECT_0)
+            return HRESULT_FROM_WIN32(waited == WAIT_TIMEOUT ? ERROR_TIMEOUT : GetLastError());
+        return self._reportResult.load(std::memory_order_acquire);
+    }
+
+    static DWORD WINAPI WriteReport(void* context) noexcept
+    {
+        auto& self = *static_cast<DxUiFailureRuntime*>(context);
+        const HANDLE events[]{self._stop.get(), self._request.get()};
+        const DWORD waited = WaitForMultipleObjects(2, events, FALSE, INFINITE);
+        if (waited != WAIT_OBJECT_0 + 1u || ! self._recordReady.load(std::memory_order_acquire))
+            return 0;
+        EXCEPTION_POINTERS pointers{&self._record.exception, &self._record.context};
+        const HRESULT result = CrashDumps::WriteFatalReport(&pointers, self._record.threadId);
+        self._reportResult.store(result, std::memory_order_release);
+        (void)SetEvent(self._complete.get());
+        return 0;
+    }
+
+    [[nodiscard]] HRESULT Retire() noexcept
+    {
+        if (! _hooks.Services())
+            return S_FALSE;
+        constexpr ULONGLONG kDrainTimeoutMs = 5000;
+        const ULONGLONG started             = GetTickCount64();
+        bool sawQuit                        = false;
+        int quitCode                        = 0;
+        const auto restoreQuit              = wil::scope_exit([&]() noexcept
+        {
+            if (sawQuit)
+                PostQuitMessage(quitCode);
+        });
+        for (;;)
+        {
+            const HRESULT result = _hooks.Uninstall();
+            if (result != HRESULT_FROM_WIN32(ERROR_BUSY))
+                return result;
+            if (GetTickCount64() - started >= kDrainTimeoutMs)
+                return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            // Only the EXE asks UIA to release cross-apartment providers. Pump releases on the original STA.
+            const HRESULT disconnected = DxUi::Failure::InvokeNative(&UiaDisconnectAllProviders);
+            if (FAILED(disconnected))
+                return disconnected;
+            const ULONGLONG elapsed = GetTickCount64() - started;
+            if (elapsed >= kDrainTimeoutMs)
+                return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            const DWORD wait   = static_cast<DWORD>(std::min<ULONGLONG>(50, kDrainTimeoutMs - elapsed));
+            const DWORD waited = MsgWaitForMultipleObjectsEx(0, nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (waited == WAIT_FAILED)
+                return HRESULT_FROM_WIN32(GetLastError());
+            for (unsigned count = 0; waited == WAIT_OBJECT_0 && count < 64; ++count)
+            {
+                MSG message{};
+                if (! PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+                    break;
+                if (message.message == WM_QUIT)
+                {
+                    if (! sawQuit)
+                        quitCode = static_cast<int>(message.wParam);
+                    sawQuit = true;
+                    continue;
+                }
+                (void)TranslateMessage(&message);
+                (void)DispatchMessageW(&message);
+            }
+        }
+    }
+
+    wil::unique_handle _stop;
+    wil::unique_handle _request;
+    wil::unique_handle _complete;
+    wil::unique_handle _writer;
+    std::atomic<bool> _reporting{false};
+    std::atomic<bool> _recordReady{false};
+    std::atomic<HRESULT> _reportResult{E_PENDING};
+    DxUi::Failure::Record _record{};
+    DxUi::Failure::ProcessHooks _hooks;
+};
+
 #ifdef _DEBUG
 constexpr bool kDebugBuild = true;
 #else
@@ -49,7 +182,7 @@ int __cdecl HarnessCrtReportHook(int reportType, char* message, int* returnValue
     if (message)
     {
         std::fputs(message, stderr);
-        std::fflush(stderr);
+        (void)std::fflush(stderr);
     }
     if (returnValue)
     {
@@ -247,7 +380,7 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
         return 2;
     }
 #if defined(ENABLE_TESTS)
-    if (parsed.crashProbeDirectory != nullptr)
+    if (parsed.crashProbeDirectory != nullptr && ! parsed.crashProbeDxUi)
     {
         if (parsed.crashProbeWorker)
         {
@@ -288,6 +421,19 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
         if (enabled)
             std::puts("BEGIN self-test.CoUninitialize");
     });
+#endif
+
+    // Keep the reporter and STA alive through every early return and through the last application/provider release.
+    DxUiFailureRuntime dxUi;
+    if (FAILED(dxUi.Start()))
+        return 1;
+#if defined(ENABLE_TESTS)
+    if (parsed.crashProbeDxUi)
+    {
+        std::fprintf(stderr, "DxUi crash probe fault_thread=%lu\n", static_cast<unsigned long>(GetCurrentThreadId()));
+        std::fflush(stderr);
+        DxUi::Failure::FailContract(E_UNEXPECTED);
+    }
 #endif
 
     const bool forceWarp = parsed.warp || parsed.selfTest;

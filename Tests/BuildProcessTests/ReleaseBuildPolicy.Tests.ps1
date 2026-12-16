@@ -24,27 +24,17 @@ if(Test-Path -LiteralPath $pinPath){
     else{Write-Host 'Pinned archive evaluation pending: restore the exact DxUi source and rerun with -RequirePinnedArchives.'}
 }
 $probe=Join-Path $scratch 'Read.targets'
-$probeXml='<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><Import Project="{0}" Condition="&apos;$(NativeBuildPolicyImported)&apos;!=&apos;true&apos;"/><ItemGroup><Link Include="ReleasePolicyLinkProbe"/></ItemGroup></Project>'
-[IO.File]::WriteAllText($probe,($probeXml -f [Security.SecurityElement]::Escape($nativePolicyFile)))
+$probeXml='<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><ItemGroup><Link Include="ReleasePolicyLinkProbe"/></ItemGroup></Project>'
+[IO.File]::WriteAllText($probe,$probeXml)
 function Read-Profile([string]$Project,[string]$Configuration,[string]$Platform,[string]$ProbePath=$probe,[string[]]$Extra=@()){
-    # Retain the real entrypoint's forced policy import and then add the observer.
-    # Extra arguments must not replace the observer or silently skip the binding.
-    $forced=@($Extra|Where-Object{$_ -like '/p:ForceImportAfterCppTargets=*'})
-    if($forced.Count){
-        $binding=$forced[-1].Substring('/p:ForceImportAfterCppTargets='.Length)
-        $chainPath=Join-Path $scratch ([guid]::NewGuid().ToString('N')+'.targets')
-        $chainXml='<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><Import Project="'+[Security.SecurityElement]::Escape($binding)+'"/><Import Project="'+[Security.SecurityElement]::Escape($ProbePath)+'"/></Project>'
-        [IO.File]::WriteAllText($chainPath,$chainXml)
-        $ProbePath=$chainPath
-        $Extra=@($Extra|Where-Object{$_ -notlike '/p:ForceImportAfterCppTargets=*'})
-    }
-    $arguments=@($Project,'/nologo',"/p:Configuration=$Configuration","/p:Platform=$Platform","/p:ForceImportAfterCppTargets=$ProbePath",'-getItem:ClCompile,Link,ProjectReference','-getProperty:ConfigurationType,VCToolsVersion,WholeProgramOptimization,LinkIncremental,Platform')+$Extra
+    $arguments=@($Project,'/nologo',"/p:Configuration=$Configuration","/p:Platform=$Platform","/p:ForceImportAfterCppTargets=$ProbePath",'-getItem:ClCompile,Link,ProjectReference','-getProperty:ConfigurationType,VCToolsVersion,WholeProgramOptimization,LinkIncremental,Platform,NativeBuildPolicyImported,NativeBuildReleaseOptimization')+$Extra
     if($dependencySource){$arguments+="/p:DxUiRoot=$dependencySource"}
     $output=@(& $msbuild @arguments 2>&1)
     if($LASTEXITCODE-ne 0){throw "Evaluation failed: $Project $Configuration $Platform`n$($output -join "`n")"}
     return ($output -join "`n")|ConvertFrom-Json -AsHashtable
 }
-function Assert-Profile($Value,[string]$Configuration,[string]$Label,[switch]$PinnedArchive){
+function Assert-Profile($Value,[string]$Configuration,[string]$Label){
+    if($Value.Properties.NativeBuildPolicyImported-ne 'true' -or $Value.Properties.NativeBuildReleaseOptimization-ne 'true'){throw "$Label did not import its own native build policy."}
     if($Value.Properties.VCToolsVersion-notmatch '^14[.]52[.]\d+$'){throw "$Label selected unsupported MSVC $($Value.Properties.VCToolsVersion)."}
     foreach($item in $Value.Items.ClCompile){
         if($item['ExcludedFromBuild']-eq 'true'){continue}
@@ -57,8 +47,7 @@ function Assert-Profile($Value,[string]$Configuration,[string]$Label,[switch]$Pi
         if($Configuration-eq 'ASan Debug' -and $item['DebugInformationFormat']-ne 'ProgramDatabase'){throw "$Label does not use ASan /Zi."}
         if($item['AdditionalOptions']-match '(?i)(?:^|\s)/(?:W[0-4]|WX)(?:\s|$)'){throw "$Label overrides the warning policy."}
         if($Configuration-eq 'Release'){
-            $packaged=$item['FunctionLevelLinking']-eq 'true' -or ($PinnedArchive -and $item['FunctionLevelLinking']-ne 'false' -and $item['Optimization']-in @('MaxSpeed','MinSpace'))
-            if(-not $packaged){throw "$Label $($item.Identity) disables function-level linking."}
+            if($item['FunctionLevelLinking']-ne 'true'){throw "$Label $($item.Identity) disables function-level linking."}
             if($item['WholeProgramOptimization']-ne 'true'){throw "$Label $($item.Identity) disables /GL."}
             if($item['AdditionalOptions']-match '(?i)(?:^|\s)/(?:GL-|Gy-)(?:\s|$)'){throw "$Label overrides the Release compiler policy."}
         }elseif($item['WholeProgramOptimization']-eq 'true'){throw "$Label unexpectedly enables /GL in $Configuration."}
@@ -96,13 +85,13 @@ foreach($relative in $projects){
                 $parts=$pair.Split('=',2);if($parts.Count-eq 2){$properties[$parts[0]]=$parts[1]}
             }
             $expected=if($configuration-eq 'Release'){'true'}else{'false'}
-            if($properties['ForceImportAfterCppTargets']-ne (Join-Path $Root 'Build/PinnedDxUiPolicy.targets')){throw "Pinned archive is not bound to the native build policy."}
+            if($properties.ContainsKey('ForceImportAfterCppTargets')){throw 'The consumer overrides the native policy of the pinned DxUi archive.'}
             if($properties['WholeProgramOptimization']-ne $expected -or $properties['VCToolsVersion']-ne $value.Properties.VCToolsVersion){throw "$relative does not forward exact toolset and WPO to pinned DxUi."}
             $key="$archive|$configuration|$platform"
             if(-not $archiveChecked.ContainsKey($key)){
-                $extra=@("/p:WholeProgramOptimization=$expected","/p:VCToolsVersion=$($properties['VCToolsVersion'])","/p:ForceImportAfterCppTargets=$($properties['ForceImportAfterCppTargets'])")
+                $extra=@("/p:WholeProgramOptimization=$expected","/p:VCToolsVersion=$($properties['VCToolsVersion'])")
                 $child=Read-Profile $archive $configuration $platform -Extra $extra
-                Assert-Profile $child $configuration "Pinned DxUi $platform $configuration" -PinnedArchive
+                Assert-Profile $child $configuration "Pinned DxUi $platform $configuration"
                 $archiveChecked[$key]=$true
             }
         }
