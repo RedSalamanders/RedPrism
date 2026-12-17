@@ -252,6 +252,10 @@ try {
     Write-Host "Captured log: $logPath" -ForegroundColor DarkGray
 } catch {
     $sdkFailure=$_
+    if (-not $Clean) {
+        Write-Host "If dependencies need to be restored, run this command from the repository root."
+        Write-Host "  ./restore.ps1 -Platform $Platform -Configuration '$Configuration'"
+    }
     if($sdkProvenanceWritten){
         foreach($name in @('DxUi.provenance.json','build-attestation.json')){
             try{Remove-Item -LiteralPath (Join-Path $repoRoot ".build/$Platform/$Configuration/$name") -ErrorAction Stop}
