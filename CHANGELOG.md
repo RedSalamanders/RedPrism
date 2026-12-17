@@ -4,6 +4,12 @@ Entries are generated from [Changes](Changes/README.md). Existing release notes 
 
 ## Unreleased
 
+- Adopt the native-qualified DxUi API 6 source pin. RedPrism uses DxUi's local fault reporting, refreshes running
+  chrome when Windows settings change, and schedules chrome animation with the same clock as its selection outline.
+  The settings self-test's refresh-count assertion is built with the other test hooks.
+  Portable packages carry the updated libfyaml and xxHash notices, and their notice links resolve to the shipped
+  licenses and provenance manifests. RedPrism product qualification and the live accessibility and idle-wake
+  replays remain open.
 - Keep shared WinGet installer metadata at the manifest root and use the exact GitHub release date for native installation checks and submission.
 - Adopt the shared release picker and action. The version PR precedes qualification, and the operator can publish the qualified ZIPs with or without a WinGet submission.
 - Advance the shared CI engine pin and workflow callers to d8ace293, which archives the completed ecosystem audit.
