@@ -595,15 +595,19 @@ int Application::RunProductHardeningSelfTest() noexcept
         SelfTestFailure(L"Restoring the settings file did not apply live.\n");
         return 5;
     }
-    // High contrast: the system palette applies through the same path and RefreshTheme follows the OS state.
+#if defined(ENABLE_TESTS)
+    // Deliver the normal settings message to the live window without changing the machine's settings.
     _chrome->SetTheme(RedPrism::MakeHighContrastThemePalette());
     const bool highContrastApplied = _chrome->ThemeIsHighContrast();
-    RefreshTheme();
-    if (! highContrastApplied || _chrome->ThemeIsHighContrast() != RedPrism::SystemHighContrast())
+    const uint64_t refreshes       = _chrome->UserSettingsRefreshCountForTest();
+    (void)SendMessageW(_window.get(), WM_SETTINGCHANGE, 0, 0);
+    if (! highContrastApplied || _chrome->ThemeIsHighContrast() != RedPrism::SystemHighContrast() ||
+        _chrome->UserSettingsRefreshCountForTest() != refreshes + 1u)
     {
-        SelfTestFailure(L"The high-contrast palette did not apply, or RefreshTheme ignored the system state.\n");
+        SelfTestFailure(L"WM_SETTINGCHANGE did not refresh the live chrome settings and apply the system theme.\n");
         return 5;
     }
+#endif
     SaveSettings();
     const std::optional<AppSettings> saved = SettingsStore::LoadLive(path);
     if (! saved.has_value() || ! saved->window.valid || saved->theme != ThemePreference::Dark || saved->window.width < AppSettings::kWindowMinWidth)

@@ -263,13 +263,14 @@ if ($Configuration -eq 'ASan Debug' -and 'Stress' -in $Suites) {
 if('Runtime' -in $Suites){
 Import-Module (Join-Path $repoRoot '.ci-engine/Tools/Modules/Ci.Policy.psm1')
 $probeFolder = Assert-CiContainedPath -Root $repoRoot -Path (Join-Path $repoRoot '.build/crash-probe-artifacts')
-foreach ($probeKind in @('main', 'worker')) {
+foreach ($probeKind in @('main', 'worker', 'dxui')) {
     Write-Host "Running $probeKind crash probe..." -ForegroundColor Cyan
     $crashRoot = Assert-CiContainedPath -Root $repoRoot -Path (Join-Path $probeFolder ($probeKind + '-' + [guid]::NewGuid().ToString('N')))
     [void][IO.Directory]::CreateDirectory($crashRoot)
     $crashErr = Join-Path $evidence.Path "RedPrism.crash-probe-$probeKind.err.log"
     $probeArguments = @('--crash-probe', ('"' + $crashRoot + '"'))
     if ($probeKind -eq 'worker') { $probeArguments += '--crash-probe-worker' }
+    if ($probeKind -eq 'dxui') { $probeArguments += '--crash-probe-dxui' }
     $probe = Start-Process -WindowStyle Hidden -FilePath $executable -ArgumentList $probeArguments -PassThru `
         -RedirectStandardError $crashErr
     # Keep the process handle open until exit observation. Windows PowerShell can otherwise return an empty
@@ -288,6 +289,33 @@ foreach ($probeKind in @('main', 'worker')) {
     $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($dumps[0].FullName))
     try {
         if ($reader.ReadUInt32() -ne 0x504D444D) { throw "The $probeKind crash probe did not write an MDMP header." }
+        if ($probeKind -eq 'dxui') {
+            # MINIDUMP_HEADER and MINIDUMP_DIRECTORY use the same fixed-width fields on both platforms.
+            $null = $reader.ReadUInt32() # Version
+            $streamCount = $reader.ReadUInt32()
+            $directoryRva = $reader.ReadUInt32()
+            $exceptionRva = 0
+            $reader.BaseStream.Position = $directoryRva
+            for ($stream = 0; $stream -lt $streamCount; ++$stream) {
+                $type = $reader.ReadUInt32()
+                $size = $reader.ReadUInt32()
+                $rva = $reader.ReadUInt32()
+                if ($type -eq 6 -and $size -ge 16) { # ExceptionStream
+                    $exceptionRva = $rva
+                    break
+                }
+            }
+            $faultThread = [regex]::Match([IO.File]::ReadAllText($crashErr), 'DxUi crash probe fault_thread=(\d+)')
+            if (-not $exceptionRva -or -not $faultThread.Success) { throw 'The DxUi crash probe lost its exception stream or original thread.' }
+            $reader.BaseStream.Position = $exceptionRva
+            $threadId = $reader.ReadUInt32()
+            $null = $reader.ReadUInt32() # Alignment before MINIDUMP_EXCEPTION
+            $exceptionCode = $reader.ReadUInt32()
+            if ($threadId -ne [uint32]($faultThread.Groups[1].Value) -or $exceptionCode -ne 0xe0445855u) {
+                throw ('DxUi crash dump has thread {0} and code 0x{1:x8}. Expected fault thread {2} and code 0xe0445855.' -f
+                    $threadId, $exceptionCode, $faultThread.Groups[1].Value)
+            }
+        }
     } finally { $reader.Dispose() }
     Write-Host "PASS $probeKind crash probe: $($dumps[0].Name) ($([math]::Round($dumps[0].Length / 1KB)) KB)"
 

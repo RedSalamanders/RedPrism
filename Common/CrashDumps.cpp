@@ -152,7 +152,7 @@ constexpr std::size_t kCrashLeafReserve = 64; // separator, longest generated le
     return name[timeDigits] == L'-' && digits(name.substr(0, timeDigits)) && digits(name.substr(timeDigits + 1, pidDigits));
 }
 
-LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* pointers) noexcept
+HRESULT WriteInstalledCrashReport(EXCEPTION_POINTERS* pointers, DWORD faultingThreadId) noexcept
 {
     const LONG thread = static_cast<LONG>(GetCurrentThreadId());
     const LONG owner  = InterlockedCompareExchange(&g_ownerThread, thread, 0);
@@ -168,7 +168,7 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* pointers) noexcept
             }
             (void)WaitForSingleObject(g_dumpFinished.get(), INFINITE);
         }
-        return EXCEPTION_EXECUTE_HANDLER;
+        return HRESULT_FROM_WIN32(ERROR_BUSY);
     }
     if (g_workerProbe && WaitForSingleObject(g_competingFault.get(), 5000) != WAIT_OBJECT_0)
     {
@@ -176,11 +176,14 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* pointers) noexcept
         TerminateProcess(GetCurrentProcess(), kProbeCode);
     }
     wchar_t path[kPathCapacity];
-    if (WriteMiniDump(g_directory, pointers, path, kPathCapacity))
-    {
-        (void)RecordPending(g_directory, path);
-    }
+    const bool marked = WriteMiniDump(g_directory, pointers, path, kPathCapacity, faultingThreadId) && RecordPending(g_directory, path);
     (void)SetEvent(g_dumpFinished.get());
+    return marked ? S_OK : E_FAIL;
+}
+
+LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* pointers) noexcept
+{
+    (void)WriteInstalledCrashReport(pointers, GetCurrentThreadId());
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -287,7 +290,7 @@ HRESULT ValidateCrashDirectory(const wchar_t* directory) noexcept
 }
 
 // The crash-time writer and marker use fixed buffers and allocation-free Win32 ownership.
-bool WriteMiniDump(const wchar_t* directory, _EXCEPTION_POINTERS* exception, wchar_t* pathOut, std::size_t pathCapacity) noexcept
+bool WriteMiniDump(const wchar_t* directory, _EXCEPTION_POINTERS* exception, wchar_t* pathOut, std::size_t pathCapacity, DWORD faultingThreadId) noexcept
 {
     if (pathOut == nullptr || pathCapacity == 0)
     {
@@ -314,7 +317,7 @@ bool WriteMiniDump(const wchar_t* directory, _EXCEPTION_POINTERS* exception, wch
         return false;
     }
     MINIDUMP_EXCEPTION_INFORMATION information{};
-    information.ThreadId          = GetCurrentThreadId();
+    information.ThreadId          = faultingThreadId != 0 ? faultingThreadId : GetCurrentThreadId();
     information.ExceptionPointers = exception;
     information.ClientPointers    = FALSE;
     const bool written            = MiniDumpWriteDump(GetCurrentProcess(),
@@ -333,6 +336,13 @@ bool WriteMiniDump(const wchar_t* directory, _EXCEPTION_POINTERS* exception, wch
         return false;
     }
     return true;
+}
+
+HRESULT WriteFatalReport(_EXCEPTION_POINTERS* exception, DWORD faultingThreadId) noexcept
+{
+    if (! g_handlersInstalled.load(std::memory_order_acquire))
+        return E_UNEXPECTED;
+    return WriteInstalledCrashReport(exception, faultingThreadId);
 }
 
 bool RecordPending(const wchar_t* directory, const wchar_t* dumpPath) noexcept

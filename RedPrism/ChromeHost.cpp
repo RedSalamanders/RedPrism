@@ -1,6 +1,8 @@
 #include "ChromeHost.h"
+
 #include "LucideToolButton.h"
 #include "PaletteControl.h"
+#include <DxUi/Failure.h>
 #include <cstddef>
 
 #include "Resources.h"
@@ -370,7 +372,8 @@ HRESULT ChromeHost::Attach(ID3D11Device* device, void* requestContext, void (*re
     }
     _requestContext = requestContext;
     _requestFrame   = requestFrame;
-    result          = _view.Attach(_graphics, DxUi::EmbeddedCallbacks{_requestContext, _requestFrame});
+    const DxUi::EmbeddedCallbacks callbacks{_requestContext, _requestFrame, [](void*) noexcept -> uint64_t { return GetTickCount64(); }};
+    result = _view.Attach(_graphics, callbacks);
     if (FAILED(result))
     {
         Detach();
@@ -384,7 +387,7 @@ HRESULT ChromeHost::Attach(ID3D11Device* device, void* requestContext, void (*re
     }
     _view.Controls().SetTheme(_palette);
     _attached = true;
-    _view.SetVisible(true);
+    SetVisible(true);
     return S_OK;
 }
 
@@ -408,6 +411,7 @@ HRESULT ChromeHost::ReplaceDevice(ID3D11Device* device) noexcept
     {
         return result;
     }
+    EndPointerPress();
     _view.MarkDirty();
     return S_OK;
 }
@@ -436,6 +440,8 @@ void ChromeHost::Detach() noexcept
     _requestContext = nullptr;
     _requestFrame   = nullptr;
     _cardCount      = 0;
+    _pointerPressed = false;
+    _visible        = false;
     _attached       = false;
 }
 
@@ -614,11 +620,19 @@ void ChromeHost::ResetControlPointers() noexcept
 
 void ChromeHost::SetVisible(bool visible) noexcept
 {
+    if (! _attached || std::exchange(_visible, visible) == visible)
+    {
+        return;
+    }
     if (! visible)
     {
         DetachAccessibility(); // DxUi drops UIA on hide; the next Prepare attaches again
     }
     _view.SetVisible(visible);
+    if (! visible)
+    {
+        EndPointerPress();
+    }
 }
 
 void ChromeHost::SetOwnerWindow(HWND window) noexcept
@@ -813,11 +827,12 @@ HRESULT ChromeHost::Build() noexcept
     _transformInspector = {};
     _cropInspector      = {};
     ++_displayRevision;
-    // DxUi construction allocates; std::bad_alloc is the only exception these calls raise and the host reports it as
-    // a startup failure (exit code 1) instead of terminating inside chrome construction.
+    // Install the process reporter before constructing any DxUi control. DxUi owns the fatal allocation path
+    // inside this scope, while failures outside guarded library calls retain their application HRESULT.
     try
     {
         BuildMenus();
+        const DxUi::Failure::Scope failureScope;
         auto root = std::make_unique<DxUi::Panel>();
         _menu     = root->AddChild<DxUi::MenuBar>();
         _menu->SetAccessibleName(LoadStringResource(nullptr, IDS_A11Y_MENU_BAR));
@@ -3266,22 +3281,28 @@ bool ChromeHost::DispatchPointer(const DxUi::PointerEvent& event) noexcept
     }
     const bool handled = _view.DispatchPointer(event);
     _inDispatch        = false;
-    if (event.action == DxUi::PointerAction::Up || event.action == DxUi::PointerAction::Leave)
+    if (event.action == DxUi::PointerAction::Up || event.action == DxUi::PointerAction::Leave || event.action == DxUi::PointerAction::Cancel)
     {
-        // The press is over once DxUi has handled the release (a click in it may have switched the tool): the
-        // rail latch deferred during the press applies now.
-        _pointerPressed = false;
-        if (_deferredJobProgress)
-        {
-            const auto pending = *_deferredJobProgress;
-            SetJobProgress(pending.visible, pending.percent);
-        }
-        if (_toolVisualsDirty)
-        {
-            SyncToolVisuals();
-        }
+        EndPointerPress();
     }
     return handled;
+}
+
+void ChromeHost::EndPointerPress() noexcept
+{
+    if (! std::exchange(_pointerPressed, false))
+    {
+        return;
+    }
+    if (_deferredJobProgress)
+    {
+        const auto pending = *_deferredJobProgress;
+        SetJobProgress(pending.visible, pending.percent);
+    }
+    if (_toolVisualsDirty)
+    {
+        SyncToolVisuals();
+    }
 }
 
 bool ChromeHost::DispatchKey(UINT virtualKey, bool down, UINT modifiers) noexcept
@@ -3413,9 +3434,9 @@ bool ChromeHost::DispatchCharacter(wchar_t character, UINT modifiers) noexcept
     return handled;
 }
 
-bool ChromeHost::AdvanceAnimation(uint64_t nowTickMs) noexcept
+DxUi::EmbeddedAnimationRequest ChromeHost::AdvanceAnimation(uint64_t nowTickMs) noexcept
 {
-    return _attached && _view.AdvanceAnimation(nowTickMs);
+    return _attached ? _view.AdvanceAnimation(nowTickMs) : DxUi::EmbeddedAnimationRequest{};
 }
 
 bool ChromeHost::NeedsPreparation() const noexcept
@@ -3423,9 +3444,20 @@ bool ChromeHost::NeedsPreparation() const noexcept
     return _attached && _view.NeedsPreparation();
 }
 
-bool ChromeHost::NeedsAnimation() const noexcept
+DxUi::EmbeddedAnimationRequest ChromeHost::GetAnimationRequest() const noexcept
 {
-    return _attached && _view.NeedsAnimation();
+    return _attached ? _view.GetAnimationRequest() : DxUi::EmbeddedAnimationRequest{};
+}
+
+void ChromeHost::RefreshUserSettings() noexcept
+{
+    if (_attached)
+    {
+        _view.Controls().RefreshUserSettings();
+#if defined(ENABLE_TESTS)
+        ++_userSettingsRefreshCount;
+#endif
+    }
 }
 
 DxUi::EmbeddedStatistics ChromeHost::Statistics() const noexcept

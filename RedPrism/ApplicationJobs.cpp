@@ -233,12 +233,26 @@ int Application::RunJobActivitySelfTest() noexcept
             return 5;
         }
     }
-    // Indeterminate animation participates only while the control is visible. The independent HostTests state
-    // table covers quick completion and transitions between simultaneous jobs.
+    // The existing status control asks for continuous frames only while indeterminate and visible.
+    using AnimationKind = DxUi::EmbeddedAnimationRequest::Kind;
+    _chrome->DispatchPointer({.action = DxUi::PointerAction::Leave});
     _chrome->SetJobProgress(true, std::nullopt);
-    if (! _chrome->JobProgressIndeterminate() || ! _chrome->NeedsAnimation())
+    if (! _chrome->JobProgressIndeterminate() || _chrome->GetAnimationRequest().kind != AnimationKind::Continuous)
     {
         SelfTestFailure(L"The visible indeterminate indicator did not request animation.\n");
+        return 5;
+    }
+    _chrome->SetVisible(false);
+    if (_chrome->GetAnimationRequest().kind != AnimationKind::None || _chrome->AdvanceAnimation(GetTickCount64()).kind != AnimationKind::None)
+    {
+        SelfTestFailure(L"A hidden indeterminate indicator requested a wake.\n");
+        return 5;
+    }
+    _chrome->SetVisible(true);
+    if (FAILED(_chrome->Prepare(0, 0, ChromeDpi())) || _chrome->GetAnimationRequest().kind != AnimationKind::None ||
+        FAILED(_chrome->Prepare(_renderer.Width(), _renderer.Height(), ChromeDpi())) || _chrome->GetAnimationRequest().kind != AnimationKind::Continuous)
+    {
+        SelfTestFailure(L"Indeterminate scheduling did not suspend at zero extent and resume after preparation.\n");
         return 5;
     }
     // The pinned chrome cancels ordinary button presses on a sibling visibility change. Busy transitions must

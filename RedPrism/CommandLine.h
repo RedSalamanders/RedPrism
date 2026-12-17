@@ -20,6 +20,7 @@ enum class RedPrismSwitch : uint8_t
     Bench,
     CrashProbe,
     CrashProbeWorker,
+    CrashProbeDxUi,
     Isa,
     Count,
 };
@@ -54,6 +55,7 @@ struct RedPrismCommandLine final
     const wchar_t* bench               = nullptr;
     const wchar_t* crashProbeDirectory = nullptr;
     bool crashProbeWorker              = false;
+    bool crashProbeDxUi                = false;
     KernelIsa isa                      = KernelIsa::Auto;
     std::array<std::wstring_view, kMaximumInputPathCount> inputPaths{};
     size_t inputPathCount = 0;
@@ -157,6 +159,13 @@ inline constexpr std::array<RedPrismCommandLineSwitch, static_cast<size_t>(RedPr
                               L"Fault two private-pool threads; requires --crash-probe <directory> and "
                               L"may appear before or after it.",
                               L"Diagnostics"},
+    RedPrismCommandLineSwitch{RedPrismSwitch::CrashProbeDxUi,
+                              L"--crash-probe-dxui",
+                              nullptr,
+                              RedPrismSwitchValue::None,
+                              nullptr,
+                              L"Exercise the DxUi fatal reporter with --crash-probe <directory>.",
+                              L"Diagnostics"},
     RedPrismCommandLineSwitch{RedPrismSwitch::Isa,
                               L"--isa",
                               nullptr,
@@ -238,7 +247,7 @@ inline constexpr std::array<const wchar_t*, 2> kRedPrismCommandLineGroups{L"Gene
 [[nodiscard]] inline bool RedPrismIsHarnessArgument(RedPrismSwitch id) noexcept
 {
     return id == RedPrismSwitch::SelfTest || id == RedPrismSwitch::Screenshot || id == RedPrismSwitch::Dpi || id == RedPrismSwitch::Demo ||
-           id == RedPrismSwitch::Bench || id == RedPrismSwitch::CrashProbe || id == RedPrismSwitch::CrashProbeWorker;
+           id == RedPrismSwitch::Bench || id == RedPrismSwitch::CrashProbe || id == RedPrismSwitch::CrashProbeWorker || id == RedPrismSwitch::CrashProbeDxUi;
 }
 
 struct RedPrismCommandLineScan final
@@ -476,6 +485,7 @@ struct RedPrismCommandLineScan final
                 candidate.crashProbeDirectory = arguments[++index];
                 break;
             case RedPrismSwitch::CrashProbeWorker: candidate.crashProbeWorker = true; break;
+            case RedPrismSwitch::CrashProbeDxUi: candidate.crashProbeDxUi = true; break;
             case RedPrismSwitch::Isa:
                 if (isaSpecified || index + 1 >= argumentCount || arguments[index + 1][0] == L'\0')
                 {
@@ -540,6 +550,12 @@ struct RedPrismCommandLineScan final
         }
         return false;
     }
+    if (candidate.crashProbeDxUi && (! candidate.crashProbeDirectory || candidate.crashProbeWorker))
+    {
+        if (errorToken)
+            *errorToken = RedPrismSwitchName(RedPrismSwitch::CrashProbeDxUi);
+        return false;
+    }
     parsed = candidate;
     return true;
 }
@@ -554,7 +570,7 @@ struct RedPrismCommandLineScan final
     if (includeTestSwitches)
     {
         text += L"       RedPrism.exe --self-test [--warp]\n";
-        text += L"       RedPrism.exe --crash-probe <directory> [--crash-probe-worker]\n";
+        text += L"       RedPrism.exe --crash-probe <directory> [--crash-probe-worker|--crash-probe-dxui]\n";
     }
     text += L"       RedPrism.exe --help\n";
     text += L"\nWithout switches RedPrism opens a titled Direct3D 11 window with DxUi chrome.\n";
@@ -565,8 +581,8 @@ struct RedPrismCommandLineScan final
         text += L"\n";
         for (const RedPrismCommandLineSwitch& entry : kRedPrismCommandLineSwitches)
         {
-            const bool testSwitch =
-                entry.id == RedPrismSwitch::SelfTest || entry.id == RedPrismSwitch::CrashProbe || entry.id == RedPrismSwitch::CrashProbeWorker;
+            const bool testSwitch = entry.id == RedPrismSwitch::SelfTest || entry.id == RedPrismSwitch::CrashProbe ||
+                                    entry.id == RedPrismSwitch::CrashProbeWorker || entry.id == RedPrismSwitch::CrashProbeDxUi;
             if (std::wstring_view{entry.group} != group || (testSwitch && ! includeTestSwitches))
             {
                 continue;
