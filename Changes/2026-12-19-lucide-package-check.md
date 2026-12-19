@@ -1,0 +1,1 @@
+- Verify the exact Lucide license in the package notice ZIP and reject a ZIP missing the license.

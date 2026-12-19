@@ -12,6 +12,11 @@ $fixture = Join-Path $repository ('.build/package-notice-controls/' + [guid]::Ne
 $name = 'RedPrism-0.1.1-x64'
 $stage = Join-Path $fixture $name
 $expected = Write-RedPrismPackageNoticeIndex -Repository $repository -Stage $stage
+$lucideNotice = 'ThirdPartyNotices/lucide.txt'
+$lucideLicense = Join-Path $repository 'ThirdParty/Lucide/LICENSE'
+if ($expected[$lucideNotice] -cne (Get-FileHash -LiteralPath $lucideLicense -Algorithm SHA256).Hash) {
+    throw "The notice index must bind $lucideNotice to the exact Lucide license."
+}
 $sdkNoticeRoot = Join-Path $stage 'ThirdPartyNotices/DxUiSdk'
 [void][IO.Directory]::CreateDirectory($sdkNoticeRoot)
 $fixtureNotice = Join-Path $sdkNoticeRoot 'components.md'
@@ -36,6 +41,16 @@ $valid = Join-Path $fixture 'valid.zip'
 Compress-Archive -LiteralPath $stage -DestinationPath $valid
 Assert-RedPrismPackageNoticeArchive -ZipPath $valid -PackageName $name -ExpectedHashes $expected
 Write-Host 'PASS package-notices.projected root index, source bytes and nested catalog links'
+
+$missingLucide = Join-Path $fixture 'missing-lucide.zip'
+Copy-Item -LiteralPath $valid -Destination $missingLucide
+$archive = [IO.Compression.ZipFile]::Open($missingLucide, [IO.Compression.ZipArchiveMode]::Update)
+try {
+    $archive.GetEntry("$name/$lucideNotice").Delete()
+} finally {
+    $archive.Dispose()
+}
+Assert-PackageNoticeRefusal -Archive $missingLucide -Message "The package is missing notice material $lucideNotice."
 
 [IO.File]::WriteAllText($fixtureNotice, '[Missing license](../missing-license.txt)')
 $broken = Join-Path $fixture 'broken-link.zip'

@@ -118,9 +118,4 @@ foreach ($icon in $lucideLock.icons) {
         throw "Lucide tool icon is missing: $icon.svg"
     }
 }
-$packageScript = Get-Content -LiteralPath (Join-Path $repo 'package.ps1') -Raw
-if ($packageScript -notmatch 'ThirdParty\\Lucide\\LICENSE') {
-    throw 'The package does not ship the Lucide license.'
-}
-
-Write-Host 'PASS Lucide pin and license'
+Write-Host 'PASS Lucide pin and source license'
