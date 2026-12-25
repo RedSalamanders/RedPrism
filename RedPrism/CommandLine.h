@@ -51,12 +51,14 @@ struct RedPrismCommandLine final
     bool selfTest                      = false;
     const wchar_t* screenshotPath      = nullptr;
     uint32_t screenshotDpi             = 0;
+    bool dpiSpecified                  = false;
     const wchar_t* demo                = nullptr;
     const wchar_t* bench               = nullptr;
     const wchar_t* crashProbeDirectory = nullptr;
     bool crashProbeWorker              = false;
     bool crashProbeDxUi                = false;
     KernelIsa isa                      = KernelIsa::Auto;
+    bool isaSpecified                  = false;
     std::array<std::wstring_view, kMaximumInputPathCount> inputPaths{};
     size_t inputPathCount = 0;
 };
@@ -505,8 +507,9 @@ struct RedPrismCommandLineScan final
                         }
                         return false;
                     }
-                    candidate.isa = isa.value();
-                    isaSpecified  = true;
+                    candidate.isa          = isa.value();
+                    candidate.isaSpecified = true;
+                    isaSpecified           = true;
                     ++index;
                 }
                 break;
@@ -524,10 +527,12 @@ struct RedPrismCommandLineScan final
                     if (text == L"96")
                     {
                         candidate.screenshotDpi = 96;
+                        candidate.dpiSpecified  = true;
                     }
                     else if (text == L"144")
                     {
                         candidate.screenshotDpi = 144;
+                        candidate.dpiSpecified  = true;
                     }
                     else
                     {
@@ -565,12 +570,16 @@ struct RedPrismCommandLineScan final
     std::wstring text;
     text += L"RedPrism — Windows raster composition\n\n";
     text += L"Usage: RedPrism.exe [--warp]\n";
-    text += L"       RedPrism.exe --capture <png> [--warp] [--dpi 96|144]\n";
-    text += L"       RedPrism.exe [--isa scalar|sse2|avx2|avx512|neon]\n";
     if (includeTestSwitches)
     {
+        text += L"       RedPrism.exe --capture <png> [--warp] [--dpi 96|144]\n";
+        text += L"       RedPrism.exe [--isa scalar|sse2|avx2|avx512|neon]\n";
         text += L"       RedPrism.exe --self-test [--warp]\n";
         text += L"       RedPrism.exe --crash-probe <directory> [--crash-probe-worker|--crash-probe-dxui]\n";
+    }
+    else
+    {
+        text += L"       RedPrism.exe --capture <png> [--warp]\n";
     }
     text += L"       RedPrism.exe --help\n";
     text += L"\nWithout switches RedPrism opens a titled Direct3D 11 window with DxUi chrome.\n";
@@ -582,7 +591,9 @@ struct RedPrismCommandLineScan final
         for (const RedPrismCommandLineSwitch& entry : kRedPrismCommandLineSwitches)
         {
             const bool testSwitch = entry.id == RedPrismSwitch::SelfTest || entry.id == RedPrismSwitch::CrashProbe ||
-                                    entry.id == RedPrismSwitch::CrashProbeWorker || entry.id == RedPrismSwitch::CrashProbeDxUi;
+                                    entry.id == RedPrismSwitch::CrashProbeWorker || entry.id == RedPrismSwitch::CrashProbeDxUi ||
+                                    entry.id == RedPrismSwitch::Bench || entry.id == RedPrismSwitch::Demo || entry.id == RedPrismSwitch::Dpi ||
+                                    entry.id == RedPrismSwitch::Isa;
             if (std::wstring_view{entry.group} != group || (testSwitch && ! includeTestSwitches))
             {
                 continue;

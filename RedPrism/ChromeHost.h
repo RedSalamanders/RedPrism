@@ -430,11 +430,13 @@ public:
     [[nodiscard]] bool SetPreparedSelectionOutline(PreparedSelectionOutline outline, std::vector<CanvasOverlay::OutlineLoop>& retired) noexcept;
     [[nodiscard]] std::optional<std::uint64_t> LegacySelectionOutlineMemoryOwner() const noexcept;
     void SetSelectionMapping(Vec2 originPixels, double pixelsPerDocumentPixel, float dpi) noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] D2D1_MATRIX_3X2_F SelectionMappingForTest() const noexcept;
     [[nodiscard]] CanvasOverlay::SelectionResourcesForTest SelectionResourcesStateForTest() const noexcept;
     void EnableSelectionTimingForTest(bool enabled) noexcept;
     [[nodiscard]] CanvasOverlay::SelectionTimingForTest SelectionTimingStateForTest() const noexcept;
     [[nodiscard]] const std::vector<CanvasOverlay::OutlineLoop>* SelectionOutlineForTest() const noexcept;
+#endif
     // Lasso draft remains in canvas-hole pixels.
     void SetSelectionAntPhase(float phase) noexcept;
     void SetSelectionPaintExternal(bool external) noexcept;
@@ -541,6 +543,7 @@ public:
     void SampleColor(uint32_t argb) noexcept;
     // Self-test hook: one committed stepper change, as the increment button would produce.
     [[nodiscard]] bool RequestLayerOpacity(double percent) noexcept;
+#if defined(ENABLE_TESTS)
     // Self-test hook: shows the tooltip of the hovered control at once, as the hover delay would; true when one shows.
     [[nodiscard]] bool ForceTooltipForTest() noexcept;
     // Self-test hook: DxUi's focus on the layer opacity stepper's text field, as a click on its value leaves it (the
@@ -576,6 +579,7 @@ public:
     {
         return _adjustCallbacksForTest;
     }
+#endif
     [[nodiscard]] bool JobProgressVisible() const noexcept;
     [[nodiscard]] bool JobProgressIndeterminate() const noexcept;
     [[nodiscard]] std::optional<unsigned> JobProgressPercent() const noexcept;
@@ -600,6 +604,7 @@ public:
     }
 #endif
     [[nodiscard]] DxUi::EmbeddedStatistics Statistics() const noexcept;
+#if defined(ENABLE_TESTS)
     // What the chrome wrote for the Application's pushes (RF-1001), for the self-test's steady-state checks: each
     // count is one push that changed something, never one that found its region as it was.
     struct SyncCounters
@@ -618,6 +623,7 @@ public:
     {
         return _syncCounters;
     }
+#endif
     // Bumped when the chrome rebuilds its controls or retitles its chords (bindings, keyboard layout): text the
     // Application built for it before then (the status bar's) must be pushed again.
     [[nodiscard]] std::uint64_t DisplayRevision() const noexcept
@@ -689,6 +695,7 @@ public:
     {
         return _accessibilityStatus;
     }
+#if defined(ENABLE_TESTS)
     // Self-test hooks (RF-1001): whether a UI Automation client listens, as the self-test decides (nullopt: ask UI
     // Automation), and whether the published snapshot is behind the chrome (a preparation or a placement since).
     void SetAccessibilityListenerForTest(std::optional<bool> listening) noexcept
@@ -696,6 +703,7 @@ public:
         _accessibilityListenerForTest = listening;
     }
     [[nodiscard]] bool AccessibilityStaleForTest() const noexcept;
+#endif
     // Self-test gate: interactive controls without an accessible name, described by kind and parent.
     [[nodiscard]] std::vector<std::wstring> UnnamedInteractiveControls() const;
     [[nodiscard]] bool ColorPickerOpen() const noexcept;
@@ -707,9 +715,11 @@ public:
     {
         return _backgroundArgb;
     }
+#if defined(ENABLE_TESTS)
     // What the rail's wells show: the colors, or the mask palette while a mask is the target (RF-1113 self-test).
     [[nodiscard]] uint32_t ForegroundWellForTest() const noexcept;
     [[nodiscard]] uint32_t BackgroundWellForTest() const noexcept;
+#endif
     // Rail button bounds in DIP (index order of EditorTool); tests and the harness use it to prove layout.
     [[nodiscard]] D2D1_RECT_F ToolButtonBoundsDip(EditorTool tool) const noexcept;
     [[nodiscard]] int VisibleToolButtonCount() const noexcept;
@@ -725,6 +735,7 @@ public:
     [[nodiscard]] D2D1_RECT_F LayerRowBoundsDip(std::size_t index) const noexcept;
     // A row's Mask badge in DIP (empty without one) and the row as the tree paints it (RF-907 self-test).
     [[nodiscard]] D2D1_RECT_F LayerMaskBadgeBoundsDip(std::size_t index) const noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] D2D1_RECT_F LayerRowExpanderBoundsDipForTest(std::size_t index) const noexcept;
     [[nodiscard]] D2D1_RECT_F LayerRetryBoundsDipForTest() const noexcept;
     // The Move tool header's Flip Horizontal button, for a self-test click; empty while hidden.
@@ -737,6 +748,7 @@ public:
     [[nodiscard]] bool MenuItemGrayedForTest(int command) const noexcept;
     // 0 none, 1 layers tree, 2 splitter, 3 shortcuts, 4 notice, 5 adjust, 6 picker, 7 overlay, 8 other.
     [[nodiscard]] int HitKindForTest(float xPixels, float yPixels) noexcept;
+#endif
     // The open filter panel's option row (radius, curve, ramp, hint) is visible inside the card.
     [[nodiscard]] bool FilterOptionsVisible() const noexcept;
     void ShowNotice(std::wstring text) noexcept;
@@ -798,6 +810,7 @@ public:
     [[nodiscard]] bool MenuKeyboardActive() const noexcept;
     // Alt+letter, or a letter while the menu bar has the keyboard: opens the menu with that mnemonic.
     bool OpenMenuByMnemonic(wchar_t mnemonic) noexcept;
+#if defined(ENABLE_TESTS)
     // Self-test hooks: menus are recorded instead of shown (a native flyout runs a modal loop), and the Command List
     // and focus are read and steered without the pointer. A command probe, while set, takes the commands the chrome
     // would report (a command that runs a modal loop inside a chrome callback).
@@ -819,6 +832,7 @@ public:
     void DropChromeFocusForTest() noexcept;
     [[nodiscard]] std::wstring ToolTooltipForTest(EditorTool tool) const;
     [[nodiscard]] std::wstring PaletteSwapTooltipForTest() const;
+#endif
 
     // The catalog rows (RedPrism/CommandCatalog.h) under their former names.
     using CommandShortcutDefault = CommandCatalogEntry;
@@ -1122,8 +1136,10 @@ private:
     std::uint64_t _accessibilityPreparations = 0;
     bool _accessibleStructureChanged         = false; // since the last publish (see AttachAccessibility above)
     bool _accessibilityRequested             = false; // a client asked for the tree while the snapshot could not be published
+#if defined(ENABLE_TESTS)
     std::optional<bool> _accessibilityListenerForTest;
     SyncCounters _syncCounters;
+#endif
     std::uint64_t _displayRevision = 0;
     // A region's next push writes its controls whatever its state (RF-1001): set for every region when the controls
     // are built, and for a header or card when one of its controls changed itself (Report and the adjust panel's
@@ -1224,7 +1240,9 @@ private:
     bool _menuReturnCanvas          = false;
     bool _menusRecordOnly           = false;
     std::optional<std::size_t> _recordedMenu;
+#if defined(ENABLE_TESTS)
     std::function<void(int)> _commandProbe; // SetCommandProbeForTest
+#endif
     // A menu row, a rail tool, a palette hot zone or a Command List row: ChromeEvents::OnCommand (or the probe).
     void RunCommand(int command) noexcept;
     CanvasOverlay* _overlay = nullptr;
@@ -1395,7 +1413,9 @@ private:
     DxUi::Button* _adjustCancel    = nullptr;
     DxUi::Button* _adjustApply     = nullptr;
     AdjustInspectorState _adjustInspector;
+#if defined(ENABLE_TESTS)
     std::uint64_t _adjustCallbacksForTest = 0;
+#endif
     // ChromeHostSize.cpp: the size cards.
     void BuildSizeCard(DxUi::Panel& root);
     void ArrangeSizeCard(float right, float top, float bottom) noexcept;
@@ -1491,7 +1511,9 @@ template <typename Action> void ChromeHost::Report(Action action, double value) 
             return; // disabling a focused stepper can deliver a late focus-loss commit
         }
         _resync |= kResyncAdjust;
+#if defined(ENABLE_TESTS)
         ++_adjustCallbacksForTest;
+#endif
         _events.OnAdjustAction(action, value);
     }
     else

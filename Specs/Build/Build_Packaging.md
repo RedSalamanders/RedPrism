@@ -58,9 +58,21 @@ in the notice index and nested notice catalogs against the finished ZIP.
 
 The ZIP is expanded into a fresh folder and the extracted executable runs with a `Path` reduced to
 `%SystemRoot%\System32`, `%SystemRoot%` and `System32\Wbem`, so a DLL the package forgot cannot be found on the
-developer's machine. Production `--help` lists the capture switches and supported benchmarks and omits the
-test-only probes. `--self-test --warp` must still refuse with exit 2. Both `--capture <owned-path> --warp`
-and its `--screenshot` alias must create a nonempty hidden native capture with embedded resources.
+developer's machine, with an isolated `LOCALAPPDATA` directory verified to stay untouched. Production `--help`
+lists `--capture` / `--screenshot` and omits every test-only switch (`--self-test`, `--crash-probe*`,
+`--bench`, `--demo`, `--dpi`, `--isa`). Every gated switch (`--self-test --warp`, `--crash-probe <dir>`,
+`--crash-probe-worker`, `--crash-probe-dxui`, `--bench kernels-smoke`, `--demo transform`, `--dpi 96`,
+`--isa scalar`) must refuse with exit `2` before creating crash folders, windows, or user data. Both
+`--capture <owned-path> --warp` and its `--screenshot` alias must create a nonempty hidden native capture with
+embedded resources.
+
+### Documented Production Release exceptions
+
+- `--capture <png>` and its `--screenshot <png>` alias: clean-extraction hidden WARP smoke verifying embedded
+  resources and rendering without opening user settings or profile directories; zero steady-state CPU/memory
+  impact on ordinary launches.
+- `--redmonitor-probe`: sibling `RedMonitor` consumer contract probe executed before application startup; zero
+  steady-state CPU/memory impact on ordinary launches.
 The packaged settings schema must match its source SHA-256. The executable must carry the packaged file version.
 Its `--version` command must exit within 30 seconds and report the same version. Smoke evidence is retained. The full in-product regression suite belongs to
 the preceding test-enabled Release role; see [unified CI](Build_UnifiedCI.md). The smoke is skipped with a notice when the host cannot run the platform (ARM64 packaged on x64) or

@@ -267,9 +267,17 @@ The version resource MUST keep `OriginalFilename=RedPrism.exe` and `ProductName=
 `build.ps1` locates MSBuild from `MSBUILD_EXE_PATH`, `PATH`, or vswhere (including prerelease VS 2026). Every MSBuild
 invocation writes a UTF-8 log under `.build/logs/`.
 
-`ENABLE_TESTS` compiles the application test hooks. Debug and ASan Debug enable it by default. Release qualification
-and the direct and scoped test runners build with `-EnableTests`. The test artifact attestation binds that mode.
-Ordinary Release builds leave the hooks disabled. Packaging still requests the production-only target.
+`ENABLE_TESTS` compiles the application test hooks. Debug and ASan Debug enable it by default, and the four
+standalone test projects (`HostTests`, `DocumentTests`, `IoTests`, `CompositionTests`) always define it
+regardless of configuration. Release qualification and the direct and scoped test runners build `RedPrism`
+with `-EnableTests`. The test artifact attestation binds that mode. Ordinary and `-ProductionOnly` Release
+builds compile `RedPrism.exe` without `ENABLE_TESTS` — excluding embedded test TUs, benchmark TUs,
+`Run*SelfTest` definitions, `RunBenchmark`, `ApplyDemo`, hot-path `Renderer`/`KeyboardState`/`ChromeHost`/
+`CanvasOverlay` test hooks and counters, `CrashDumps` probe helpers, `ProjectStore` fault injection, and
+`HistoryWorkFixture` `friend` — and refuse `--self-test`, `--crash-probe*`, `--bench`, `--demo`, `--dpi`,
+and `--isa` with exit `2` before startup. Packaging requests the `-ProductionOnly` target; only `--capture`,
+`--screenshot`, and `--redmonitor-probe` remain documented zero-overhead Production Release exceptions
+(see [`Build_Packaging.md`](Build_Packaging.md)).
 
 `build.ps1 -Analyze` passes `RedPrismAnalyze=true`; the root `Directory.Build.targets` enables MSVC native C++ code
 analysis (`/analyze`) and loads `EspXEngine.dll` with its `ConcurrencyCheck.dll` extension only for RedPrism projects.

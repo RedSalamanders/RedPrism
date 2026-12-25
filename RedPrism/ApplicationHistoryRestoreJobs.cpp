@@ -310,6 +310,7 @@ HRESULT Application::StartHistoryRestore(bool redo) noexcept
     return S_OK;
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunHistoryRestoreSelfTest() noexcept
 {
     const auto originalHistoryBudget = _session.history.RetainedByteLimit();
@@ -685,3 +686,4 @@ int Application::RunHistoryRestoreSelfTest() noexcept
     }
     return 0;
 }
+#endif

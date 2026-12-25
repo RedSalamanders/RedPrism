@@ -251,6 +251,7 @@ void Application::MergeLayersCommand() noexcept
         _prompts->PostNotice(_window.get(), kNoticeMessage, IDS_ERROR_FLATTEN);
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunLayerEditsSelfTest() noexcept
 {
     if (! _chrome || ! _window)
@@ -697,3 +698,4 @@ int Application::RunLayerEditsSelfTest() noexcept
     }
     return 0;
 }
+#endif

@@ -448,6 +448,7 @@ ID3D11DeviceContext* Renderer::Context() const noexcept
     return _context.get();
 }
 
+#if defined(ENABLE_TESTS)
 HRESULT Renderer::StageResult(Stage stage, HRESULT result) noexcept
 {
     if (_remainingStageFailures != 0 && _injectedStage == stage)
@@ -457,6 +458,7 @@ HRESULT Renderer::StageResult(Stage stage, HRESULT result) noexcept
     }
     return result;
 }
+#endif
 
 bool Renderer::DeviceLostAfter(HRESULT result) const noexcept
 {
@@ -597,7 +599,12 @@ HRESULT Renderer::Render(ChromeHost* chrome,
         _context->OMSetRenderTargets(1, renderTargets, nullptr);
     }
 
-    if (selectionOutline && chrome && ! _suppressSelectionOutlineForTest)
+#if defined(ENABLE_TESTS)
+    const bool drawSelectionOutline = selectionOutline && chrome && ! _suppressSelectionOutlineForTest;
+#else
+    const bool drawSelectionOutline = selectionOutline && chrome;
+#endif
+    if (drawSelectionOutline)
     {
         // Preparation can publish UIA callbacks. Re-borrow exact source/view/device authority AFTER it.
         const CanvasHole hole               = chrome->HolePixels();
@@ -625,7 +632,7 @@ HRESULT Renderer::Render(ChromeHost* chrome,
         }
     }
 
-    if (selectionOutline && chrome && ! _suppressSelectionOutlineForTest)
+    if (drawSelectionOutline)
     {
         const CanvasHole hole       = chrome->HolePixels();
         const LassoDraftFrame draft = selectionOutline->BorrowLassoDraftFrameOwner(hole.left, hole.top, hole.width, hole.height);
@@ -665,12 +672,14 @@ HRESULT Renderer::Render(ChromeHost* chrome,
         }
     }
 
+#if defined(ENABLE_TESTS)
     if (_frameReadbackForTest)
     {
         const HRESULT captured = _frameReadbackForTest(_frameReadbackContextForTest, _device.get(), _context.get(), _renderTarget.get());
         if (FAILED(captured))
             return captured;
     }
+#endif
     ++_presentAttemptCount;
     const HRESULT presentResult = [&]() noexcept
     {
@@ -695,10 +704,12 @@ HRESULT Renderer::Render(ChromeHost* chrome,
     return S_OK;
 }
 
+#if defined(ENABLE_TESTS)
 HRESULT Renderer::RecoverDeviceForTest() noexcept
 {
     return RecoverDevice();
 }
+#endif
 
 bool Renderer::IsSuspended() const noexcept
 {

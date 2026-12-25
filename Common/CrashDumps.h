@@ -51,8 +51,10 @@ std::size_t PruneDumps(const std::wstring& directory, std::size_t keep);
 // nothing unless the process crash handler was installed (in-process HostTests keep their normal handlers).
 void InstallWorkerTerminateHandler() noexcept;
 
+#if defined(ENABLE_TESTS)
 // Raises a fault through whatever handlers are installed (the --crash-probe gate): an access violation, or the
 // application-defined 0xE0000005 in AddressSanitizer builds, whose runtime reports access violations itself.
 // Never returns.
 [[noreturn]] void RaiseProbeCrash() noexcept;
+#endif
 } // namespace CrashDumps

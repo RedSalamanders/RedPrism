@@ -316,7 +316,14 @@ struct ProjectFolderScan final
     return ProjectIoStatus::Ok;
 }
 
+#if defined(ENABLE_TESTS)
 [[nodiscard]] std::uint32_t RequestedFailure(ProjectSaveFaultPolicy policy, ProjectSaveFaultStage stage) noexcept;
+#else
+[[nodiscard]] constexpr std::uint32_t RequestedFailure(ProjectSaveFaultPolicy, ProjectSaveFaultStage) noexcept
+{
+    return 0;
+}
+#endif
 
 // Project assets are staged beside their destination and must be fully written, flushed, and closed before the
 // directory rotation can publish them. Keep the manifest close result observable here; asset encodes use the
@@ -1677,10 +1684,12 @@ void AddStr(yyjson_mut_doc* doc, yyjson_mut_val* object, const char* key, const 
     return ProjectIoStatus::Ok;
 }
 
+#if defined(ENABLE_TESTS)
 [[nodiscard]] std::uint32_t RequestedFailure(ProjectSaveFaultPolicy policy, ProjectSaveFaultStage stage) noexcept
 {
     return policy.failure == nullptr ? 0 : policy.failure(policy.context, stage);
 }
+#endif
 
 using TreeCleanupBuffer                 = std::array<wchar_t, 32768>;
 constexpr unsigned int kMaxCleanupDepth = 128;

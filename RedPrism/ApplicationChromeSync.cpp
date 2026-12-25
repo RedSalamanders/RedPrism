@@ -25,6 +25,7 @@
 // DxUi's preparations and the UI Automation snapshots published, with and without a listening client. The numbers
 // print as CHROME SYNC lines (the time per input includes the chrome's share of the frame that follows it).
 
+#if defined(ENABLE_TESTS)
 namespace
 {
 // Measurement lines go to stdout when the parent redirected it (and always to the debugger).
@@ -638,3 +639,4 @@ int Application::RunChromeSyncSelfTest() noexcept
     OnTool(EditorTool::Move);
     return 0;
 }
+#endif

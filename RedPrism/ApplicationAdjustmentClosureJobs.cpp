@@ -269,6 +269,7 @@ void Application::CompleteAdjustmentClosure(
         QueueColorFailure();
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunAdjustmentClosureSelfTest() noexcept
 {
     const auto fail = [](const wchar_t* message) noexcept
@@ -476,3 +477,4 @@ int Application::RunAdjustmentClosureSelfTest() noexcept
     }
     return 0;
 }
+#endif

@@ -59,6 +59,7 @@ public:
         return _outline.empty() ? std::optional<std::uint64_t>{0} : _legacyOutlineBytes;
     }
     bool SetSelectionMapping(D2D1_POINT_2F originDip, float scale) noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] D2D1_MATRIX_3X2_F SelectionMappingForTest() const noexcept
     {
         return D2D1::Matrix3x2F::Scale(_selectionScale, _selectionScale) * D2D1::Matrix3x2F::Translation(_selectionOrigin.x, _selectionOrigin.y);
@@ -96,6 +97,7 @@ public:
     {
         return SelectionPoints();
     }
+#endif
     // Dash offset in DIP (whole steps 0-7 of the 8 DIP cycle). The outline geometry stays; each step's stroke style
     // is made once and kept.
     void SetAntPhase(float phase) noexcept;
@@ -197,8 +199,10 @@ private:
     // One dash style per step of the 8 DIP cycle, made on first use (RF-408).
     mutable std::array<wil::com_ptr_nothrow<ID2D1StrokeStyle1>, 8> _antStyles;
     mutable std::uint64_t _selectionPathsBuilt = 0;
-    bool _selectionTimingEnabledForTest        = false;
+#if defined(ENABLE_TESTS)
+    bool _selectionTimingEnabledForTest = false;
     mutable SelectionTimingForTest _selectionTimingForTest;
+#endif
     mutable bool _outlineDirty = false;
     float _antPhase            = 0.0f;
 };

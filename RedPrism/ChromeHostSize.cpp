@@ -68,6 +68,7 @@ bool ChromeHost::SizeCardOpen() const noexcept
     return _sizeCard != nullptr && _sizeCard->IsVisible();
 }
 
+#if defined(ENABLE_TESTS)
 bool ChromeHost::FocusSizeUnitForTest() noexcept
 {
     if (! _attached || ! SizeCardOpen() || _sizeUnit == nullptr || ! _sizeUnit->IsVisible())
@@ -79,6 +80,7 @@ bool ChromeHost::FocusSizeUnitForTest() noexcept
     _view.Controls().SetFocusControl(_sizeUnit);
     return true;
 }
+#endif
 
 void ChromeHost::BuildSizeCard(DxUi::Panel& root)
 {
@@ -260,7 +262,9 @@ void ChromeHost::SetSizeCard(const SizeCardState& state) noexcept
     {
         return;
     }
+#if defined(ENABLE_TESTS)
     ++_syncCounters.headers;
+#endif
     const auto hold    = HoldReports();
     const bool wasOpen = _sizeCard->IsVisible();
     _sizeState         = state;

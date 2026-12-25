@@ -369,6 +369,7 @@ void Application::SyncSizeCard() noexcept
     _chrome->SetSizeCard(state);
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunSizeSelfTest() noexcept
 {
     if (! _chrome || ! _window)
@@ -632,3 +633,4 @@ int Application::RunSizeSelfTest() noexcept
     }
     return 0;
 }
+#endif

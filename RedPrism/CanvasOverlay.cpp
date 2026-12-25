@@ -13,12 +13,14 @@ constexpr float kDraftShadowWidthDip = 2.0f;
 constexpr float kDraftCornerHalfDip  = 4.0f;
 constexpr float kAntsDashDip         = 4.0f;
 
+#if defined(ENABLE_TESTS)
 [[nodiscard]] std::uint64_t SelectionCounter() noexcept
 {
     LARGE_INTEGER counter{};
     QueryPerformanceCounter(&counter);
     return static_cast<std::uint64_t>(counter.QuadPart);
 }
+#endif
 
 // What the overlay draws, compared value for value: an unchanged setter call must not invalidate.
 [[nodiscard]] bool Same(const D2D1_POINT_2F& left, const D2D1_POINT_2F& right) noexcept
@@ -349,7 +351,9 @@ bool CanvasOverlay::EnsureSelectionResources(ID2D1DeviceContext* dc) const noexc
     }
     if (_outlineDirty || ! _outlineGeometry)
     {
+#if defined(ENABLE_TESTS)
         const auto createStarted = _selectionTimingEnabledForTest ? SelectionCounter() : 0;
+#endif
         _outlineGeometry.reset();
         wil::com_ptr_nothrow<ID2D1PathGeometry> geometry;
         if (FAILED(_factory->CreatePathGeometry(geometry.put())))
@@ -361,9 +365,11 @@ bool CanvasOverlay::EnsureSelectionResources(ID2D1DeviceContext* dc) const noexc
         {
             return false;
         }
+#if defined(ENABLE_TESTS)
         const auto appendStarted = _selectionTimingEnabledForTest ? SelectionCounter() : 0;
         if (_selectionTimingEnabledForTest)
             _selectionTimingForTest.createTicks += appendStarted - createStarted;
+#endif
         for (const OutlineLoop& loop : SelectionPoints())
         {
             if (loop.size() < 2)
@@ -374,18 +380,22 @@ bool CanvasOverlay::EnsureSelectionResources(ID2D1DeviceContext* dc) const noexc
             sink->AddLines(loop.data() + 1, static_cast<UINT32>(loop.size() - 1));
             sink->EndFigure(D2D1_FIGURE_END_CLOSED);
         }
+#if defined(ENABLE_TESTS)
         const auto closeStarted = _selectionTimingEnabledForTest ? SelectionCounter() : 0;
         if (_selectionTimingEnabledForTest)
             _selectionTimingForTest.appendTicks += closeStarted - appendStarted;
+#endif
         if (FAILED(sink->Close()))
         {
             return false;
         }
+#if defined(ENABLE_TESTS)
         if (_selectionTimingEnabledForTest)
         {
             _selectionTimingForTest.closeTicks += SelectionCounter() - closeStarted;
             ++_selectionTimingForTest.builds;
         }
+#endif
         _outlineGeometry = std::move(geometry);
         ++_selectionPathsBuilt;
         _outlineDirty = false;
@@ -393,6 +403,7 @@ bool CanvasOverlay::EnsureSelectionResources(ID2D1DeviceContext* dc) const noexc
     return true;
 }
 
+#if defined(ENABLE_TESTS)
 CanvasOverlay::SelectionResourcesForTest CanvasOverlay::SelectionResourcesStateForTest() const noexcept
 {
     SelectionResourcesForTest result;
@@ -405,6 +416,7 @@ CanvasOverlay::SelectionResourcesForTest CanvasOverlay::SelectionResourcesStateF
         ants->GetDashes(result.dashes.data(), 2);
     return result;
 }
+#endif
 
 void CanvasOverlay::PaintSelection(ID2D1DeviceContext* dc, DxUi::ControlHost& host, const D2D1_RECT_F& bounds) const
 {
@@ -417,17 +429,25 @@ void CanvasOverlay::PaintSelection(ID2D1DeviceContext* dc, DxUi::ControlHost& ho
     ID2D1SolidColorBrush* black = host.GetSolidBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 1.0f));
     D2D1_MATRIX_3X2_F previous{};
     dc->GetTransform(&previous);
-    dc->SetTransform(SelectionMappingForTest() * D2D1::Matrix3x2F::Translation(bounds.left, bounds.top) * previous);
+    const D2D1_MATRIX_3X2_F mapping =
+        D2D1::Matrix3x2F::Scale(_selectionScale, _selectionScale) * D2D1::Matrix3x2F::Translation(_selectionOrigin.x, _selectionOrigin.y);
+    dc->SetTransform(mapping * D2D1::Matrix3x2F::Translation(bounds.left, bounds.top) * previous);
+#if defined(ENABLE_TESTS)
     const auto solidStarted = _selectionTimingEnabledForTest ? SelectionCounter() : 0;
+#endif
     dc->DrawGeometry(_outlineGeometry.get(), white, kLineWidthDip, _selectionStyle.get());
+#if defined(ENABLE_TESTS)
     const auto dashStarted = _selectionTimingEnabledForTest ? SelectionCounter() : 0;
+#endif
     dc->DrawGeometry(_outlineGeometry.get(), black, kLineWidthDip, _antStyles[AntStep()].get());
+#if defined(ENABLE_TESTS)
     if (_selectionTimingEnabledForTest)
     {
         _selectionTimingForTest.solidDrawTicks += dashStarted - solidStarted;
         _selectionTimingForTest.dashDrawTicks += SelectionCounter() - dashStarted;
         ++_selectionTimingForTest.drawPairs;
     }
+#endif
     dc->SetTransform(previous);
 }
 

@@ -33,6 +33,7 @@ public:
         Present,
     };
 
+#if defined(ENABLE_TESTS)
     // Harness-only numeric capture of the actual completed frame before Present. No ordinary readback.
     using FrameReadbackForTest = HRESULT (*)(void*, ID3D11Device*, ID3D11DeviceContext*, ID3D11RenderTargetView*) noexcept;
     void SetFrameReadbackForTest(FrameReadbackForTest callback, void* context) noexcept
@@ -44,6 +45,7 @@ public:
     {
         _suppressSelectionOutlineForTest = suppress;
     }
+#endif
 
     struct SelectionOutlineFrame final
     {
@@ -192,11 +194,14 @@ public:
     [[nodiscard]] bool IsSuspended() const noexcept;
     [[nodiscard]] bool IsOccluded() const noexcept;
     [[nodiscard]] bool IsWarp() const noexcept;
+#if defined(ENABLE_TESTS)
     // Self-test seam: the same rebuild Present runs after a device-removed result.
     HRESULT RecoverDeviceForTest() noexcept;
+#endif
     // Utility work can detect removal without a frame/Present, including while hidden. Rebuild only for a
     // device-lost result or a removed current device; the host rebinds its borrowers afterwards.
     HRESULT RecoverDeviceForUtility(HRESULT result) noexcept;
+#if defined(ENABLE_TESTS)
     // Self-test seam: the next time `stage` runs it reports `result` instead of its own (a device-lost code makes
     // the stage look like a removed device).
     void FailNextStageForTest(Stage stage, HRESULT result, unsigned count = 1) noexcept
@@ -205,6 +210,7 @@ public:
         _injectedResult         = result;
         _remainingStageFailures = count;
     }
+#endif
 
 private:
     static constexpr DXGI_FORMAT kTargetFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -222,23 +228,32 @@ private:
     [[nodiscard]] bool DeviceLostAfter(HRESULT result) const noexcept;
     // Rebuilds after a stage found the device gone: S_FALSE when rebuilt, the rebuild's failure otherwise.
     HRESULT RecoverFromStage(HRESULT cause) noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] HRESULT StageResult(Stage stage, HRESULT result) noexcept;
+#else
+    [[nodiscard]] static constexpr HRESULT StageResult(Stage, HRESULT result) noexcept
+    {
+        return result;
+    }
+#endif
 
-    std::uint64_t _selectionOutlineDraws       = 0;
-    std::uint64_t _lassoDraftDraws             = 0;
-    HRESULT _lassoDraftFailure                 = S_OK;
-    HRESULT _selectionOutlineFailure           = S_OK;
-    HWND _window                               = nullptr;
-    ChromeHost* _chrome                        = nullptr;
-    bool _forceWarp                            = false;
-    bool _suspended                            = true;
-    bool _occluded                             = false;
+    std::uint64_t _selectionOutlineDraws = 0;
+    std::uint64_t _lassoDraftDraws       = 0;
+    HRESULT _lassoDraftFailure           = S_OK;
+    HRESULT _selectionOutlineFailure     = S_OK;
+    HWND _window                         = nullptr;
+    ChromeHost* _chrome                  = nullptr;
+    bool _forceWarp                      = false;
+    bool _suspended                      = true;
+    bool _occluded                       = false;
+#if defined(ENABLE_TESTS)
     FrameReadbackForTest _frameReadbackForTest = nullptr;
     void* _frameReadbackContextForTest         = nullptr;
     bool _suppressSelectionOutlineForTest      = false;
-    UINT _width                                = 0;
-    UINT _height                               = 0;
-    D3D_FEATURE_LEVEL _featureLevel            = D3D_FEATURE_LEVEL_11_0;
+#endif
+    UINT _width                     = 0;
+    UINT _height                    = 0;
+    D3D_FEATURE_LEVEL _featureLevel = D3D_FEATURE_LEVEL_11_0;
 
     wil::com_ptr_nothrow<ID3D11Device> _device;
     wil::com_ptr_nothrow<ID3D11DeviceContext> _context;
@@ -254,11 +269,13 @@ private:
     std::uint64_t _presentAttemptCount = 0;
     HRESULT _lastPresentResult         = E_PENDING;
     std::uint64_t _deviceGeneration    = 0;
-    Stage _injectedStage               = Stage::Present;
-    HRESULT _injectedResult            = S_OK;
-    unsigned _remainingStageFailures   = 0;
-    HRESULT _lastDeviceLoss            = S_OK;
-    Stage _failedStage                 = Stage::Present;
-    float _layoutDpi                   = 0;
+#if defined(ENABLE_TESTS)
+    Stage _injectedStage             = Stage::Present;
+    HRESULT _injectedResult          = S_OK;
+    unsigned _remainingStageFailures = 0;
+#endif
+    HRESULT _lastDeviceLoss = S_OK;
+    Stage _failedStage      = Stage::Present;
+    float _layoutDpi        = 0;
     std::array<float, 4> _clearColor{0.118f, 0.118f, 0.133f, 1.0f};
 };

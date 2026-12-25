@@ -168,6 +168,7 @@ void Application::OnJobIndicatorTimer() noexcept
     SyncJobActivity(static_cast<std::uint64_t>(now.QuadPart));
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunJobActivitySelfTest() noexcept
 {
     ActivityEvidence evidence;
@@ -376,3 +377,4 @@ int Application::RunJobShutdownSelfTest() noexcept
     }
     return 0;
 }
+#endif

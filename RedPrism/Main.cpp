@@ -1,4 +1,6 @@
+#if defined(ENABLE_TESTS)
 #include "Application.Tests.RowPublication.h"
+#endif
 #include "Application.h"
 #include "CommandLine.h"
 #include "CrashDumps.h"
@@ -339,7 +341,8 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
     }
 
 #if ! defined(ENABLE_TESTS)
-    if (parsed.selfTest || parsed.crashProbeDirectory != nullptr)
+    if (parsed.selfTest || parsed.crashProbeDirectory != nullptr || parsed.crashProbeWorker || parsed.crashProbeDxUi || parsed.bench != nullptr ||
+        parsed.demo != nullptr || parsed.dpiSpecified || parsed.isaSpecified)
     {
         return 2;
     }
@@ -348,7 +351,11 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
     // Settings, the language, and the user's real crash folder belong to ordinary runs: every harness switch
     // (self-test, a screenshot, a demo, a benchmark) keeps the defaults (dark chrome, English) and its own crash
     // dumps out of the user's directories (RF-708).
+#if defined(ENABLE_TESTS)
     const bool harness = parsed.selfTest || parsed.bench != nullptr || parsed.screenshotPath != nullptr || parsed.demo != nullptr;
+#else
+    const bool harness = parsed.screenshotPath != nullptr;
+#endif
 
     if (harness || parsed.crashProbeDirectory != nullptr)
     {
@@ -370,6 +377,7 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
     {
         return 1;
     }
+#if defined(ENABLE_TESTS)
     const KernelSelection kernelSelection = InitializeKernels(parsed.isa);
     if (kernelSelection != KernelSelection::Selected)
     {
@@ -379,6 +387,14 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
         EmitCommandLineText(FormatStringResource(nullptr, messageId, KernelIsaName(parsed.isa)) + L"\n", true, quiet);
         return 2;
     }
+#else
+    const KernelSelection kernelSelection = InitializeKernels(KernelIsa::Auto);
+    if (kernelSelection != KernelSelection::Selected)
+    {
+        EmitCommandLineText(FormatStringResource(nullptr, IDS_ERROR_KERNEL_ISA_NOT_IMPLEMENTED, KernelIsaName(KernelIsa::Auto)) + L"\n", true, harness);
+        return 2;
+    }
+#endif
 #if defined(ENABLE_TESTS)
     if (parsed.crashProbeDirectory != nullptr && ! parsed.crashProbeDxUi)
     {
@@ -718,11 +734,11 @@ int RunApplication(HINSTANCE instance, int showCommand) noexcept
             exitCode                        = application->RunSelfTest();
             std::printf("END self-test.body result=%d elapsed_ms=%llu\n", exitCode, static_cast<unsigned long long>(GetTickCount64() - selfTestStarted));
         }
-#endif
         else if (parsed.bench != nullptr)
         {
             exitCode = application->RunBenchmark();
         }
+#endif
         else
         {
             exitCode = application->Run(showCommand);

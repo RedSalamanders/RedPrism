@@ -61,7 +61,7 @@
       <Optimization Condition="'$(Configuration)'=='Debug' or '$(Configuration)'=='ASan Debug'">Disabled</Optimization>
       <Optimization Condition="'$(Configuration)'=='Release'">MaxSpeed</Optimization>
       <PreprocessorDefinitions>UNICODE;_UNICODE;WIN32_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <PreprocessorDefinitions Condition="'$(RedPrismEnableTests)'=='true'">ENABLE_TESTS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(RedPrismEnableTests)'=='true' or '$(MSBuildProjectName)'=='HostTests' or '$(MSBuildProjectName)'=='DocumentTests' or '$(MSBuildProjectName)'=='IoTests' or '$(MSBuildProjectName)'=='CompositionTests'">ENABLE_TESTS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)Common;$(MSBuildThisFileDirectory)RedPrism;$(VcpkgInstalledDir)$(RedPrismVcpkgTriplet)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>

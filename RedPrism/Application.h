@@ -1828,8 +1828,10 @@ private:
     Vec2 _overlaySelectionAnchor{};
     std::optional<Vec2> _brushHover; // document point under the pointer while a brush tool is active
     std::wstring _bench;
+#if defined(ENABLE_TESTS)
     std::unique_ptr<UiCancellationObservation> _preUiCancellationObservation;
     std::unique_ptr<UiBenchmarkState> _uiBenchmark;
+#endif
     Vec2 _overlayOrigin{};
     double _overlayScale       = 0.0;
     double _overlayBacking     = 0.0;

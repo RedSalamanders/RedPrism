@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Builds RedPrism (Release) and produces the portable ZIP with its checksum, then proves the package runs from a
 clean extraction. Contract: Specs/Build/Build_Packaging.md.
@@ -285,31 +285,57 @@ try {
         $executableDirectory = Split-Path -Parent $extracted
         # Only what Windows itself provides is on the path, so a DLL the package forgot cannot be found elsewhere.
         $systemPath = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\Wbem"
+        $smokeLocalAppData = Join-Path $smoke 'localappdata'
+        $smokeEnv = @{ Path = $systemPath; LOCALAPPDATA = $smokeLocalAppData }
+        $assertCleanLocalAppData = {
+            param([string]$Label)
+            if (Test-Path -LiteralPath $smokeLocalAppData) {
+                $created = @(Get-ChildItem -LiteralPath $smokeLocalAppData -Recurse -Force -ErrorAction SilentlyContinue)
+                if ($created.Count -gt 0) {
+                    throw "Extracted smoke '$Label' wrote files into isolated LOCALAPPDATA."
+                }
+            }
+        }
         $helpLog = Join-Path $smoke 'help.log'
         $helpErr = Join-Path $smoke 'help.err.log'
         $help = Start-Process -FilePath $extracted -ArgumentList @('--help') -WorkingDirectory $executableDirectory -WindowStyle Hidden -Wait -PassThru `
-            -RedirectStandardOutput $helpLog -RedirectStandardError $helpErr -Environment @{ Path = $systemPath }
+            -RedirectStandardOutput $helpLog -RedirectStandardError $helpErr -Environment $smokeEnv
         $helpText = Get-Content -LiteralPath $helpLog -Raw -ErrorAction SilentlyContinue
         if ($help.ExitCode -ne 0 -or $helpText -notmatch '--capture.*--screenshot' -or
-            $helpText -notmatch '--bench' -or $helpText -match '--self-test|--crash-probe') {
-            throw "The extracted RedPrism.exe --help exited with $($help.ExitCode) or did not print the catalog."
+            $helpText -match '--self-test|--crash-probe|--bench|--demo|--dpi|--isa') {
+            throw "The extracted RedPrism.exe --help exited with $($help.ExitCode) or leaked/omitted switches."
         }
-        $selfErr = Join-Path $smoke 'self-test.err.log'
-        $self = Start-Process -FilePath $extracted -ArgumentList @('--self-test', '--warp') -WorkingDirectory $executableDirectory -WindowStyle Hidden -Wait -PassThru `
-            -RedirectStandardError $selfErr -Environment @{ Path = $systemPath }
-        if ($self.ExitCode -ne 2) {
-            $selfText = Get-Content -LiteralPath $selfErr -Raw -ErrorAction SilentlyContinue
-            throw "The extracted production binary did not refuse test mode (exit $($self.ExitCode)). $selfText"
+        & $assertCleanLocalAppData 'help'
+        $refusedCases = @(
+            @{ name = 'self-test'; args = @('--self-test', '--warp') },
+            @{ name = 'crash-probe'; args = @('--crash-probe', ('"' + (Join-Path $smoke 'probe-dir') + '"')) },
+            @{ name = 'crash-probe-worker'; args = @('--crash-probe-worker') },
+            @{ name = 'crash-probe-dxui'; args = @('--crash-probe-dxui') },
+            @{ name = 'bench'; args = @('--bench', 'kernels-smoke') },
+            @{ name = 'demo'; args = @('--demo', 'transform') },
+            @{ name = 'dpi'; args = @('--dpi', '96') },
+            @{ name = 'isa'; args = @('--isa', 'scalar') }
+        )
+        foreach ($case in $refusedCases) {
+            $errLog = Join-Path $smoke ("refuse-" + $case.name + '.err.log')
+            $refused = Start-Process -FilePath $extracted -ArgumentList $case.args -WorkingDirectory $executableDirectory -WindowStyle Hidden -Wait -PassThru `
+                -RedirectStandardError $errLog -Environment $smokeEnv
+            if ($refused.ExitCode -ne 2) {
+                $errText = Get-Content -LiteralPath $errLog -Raw -ErrorAction SilentlyContinue
+                throw "The extracted production binary did not refuse $($case.name) with exit 2 (exit $($refused.ExitCode)). $errText"
+            }
+            & $assertCleanLocalAppData ("refuse-" + $case.name)
         }
         foreach ($switch in @('--capture', '--screenshot')) {
             $name = $switch.TrimStart('-')
             $capture = Join-Path $smoke "portable-startup-$name.png"
             $captureErr = Join-Path $smoke "portable-startup-$name.err.log"
             $startup = Start-Process -FilePath $extracted -ArgumentList @($switch, ('"'+$capture+'"'), '--warp') -WorkingDirectory $executableDirectory -WindowStyle Hidden -Wait -PassThru `
-                -RedirectStandardError $captureErr -Environment @{ Path = $systemPath }
+                -RedirectStandardError $captureErr -Environment $smokeEnv
             if ($startup.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $capture -PathType Leaf) -or (Get-Item -LiteralPath $capture).Length -eq 0) {
                 throw "The extracted production binary failed $switch using embedded resources (exit $($startup.ExitCode))."
             }
+            & $assertCleanLocalAppData $name
         }
         $extractedSchema = Join-Path $executableDirectory 'SettingsStore.schema.json'
         if ((Get-FileHash -LiteralPath $settingsSchema).Hash -cne (Get-FileHash -LiteralPath $extractedSchema).Hash) {

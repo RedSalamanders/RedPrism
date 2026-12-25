@@ -321,6 +321,7 @@ HRESULT Application::StartExportReadback(HostWriteFormat format) noexcept
     return S_OK;
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunExportReadbackSelfTest() noexcept
 {
     enum class Mode
@@ -554,3 +555,4 @@ int Application::RunExportReadbackSelfTest() noexcept
     }
     return 0;
 }
+#endif

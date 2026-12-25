@@ -405,6 +405,7 @@ bool Application::HostPathIsProject(std::size_t index) const noexcept
            _pathClassifications.classifications[index] == PathClassification::Project;
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunPathClassificationSelfTest() noexcept
 {
     enum class Mode
@@ -522,3 +523,4 @@ int Application::RunPathClassificationSelfTest() noexcept
     }
     return 0;
 }
+#endif

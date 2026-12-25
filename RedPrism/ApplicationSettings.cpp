@@ -273,6 +273,7 @@ void Application::SaveSettings() noexcept
     }
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunProductHardeningSelfTest() noexcept
 {
     if (! _chrome || ! _window)
@@ -595,7 +596,6 @@ int Application::RunProductHardeningSelfTest() noexcept
         SelfTestFailure(L"Restoring the settings file did not apply live.\n");
         return 5;
     }
-#if defined(ENABLE_TESTS)
     // Deliver the normal settings message to the live window without changing the machine's settings.
     _chrome->SetTheme(RedPrism::MakeHighContrastThemePalette());
     const bool highContrastApplied = _chrome->ThemeIsHighContrast();
@@ -607,7 +607,6 @@ int Application::RunProductHardeningSelfTest() noexcept
         SelfTestFailure(L"WM_SETTINGCHANGE did not refresh the live chrome settings and apply the system theme.\n");
         return 5;
     }
-#endif
     SaveSettings();
     const std::optional<AppSettings> saved = SettingsStore::LoadLive(path);
     if (! saved.has_value() || ! saved->window.valid || saved->theme != ThemePreference::Dark || saved->window.width < AppSettings::kWindowMinWidth)
@@ -628,3 +627,4 @@ int Application::RunProductHardeningSelfTest() noexcept
     std::filesystem::remove_all(scratch, error);
     return 0;
 }
+#endif

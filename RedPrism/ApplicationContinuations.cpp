@@ -56,8 +56,10 @@ void Application::RetireHostContinuation(HostRequestQueue::Entry&& entry, Contin
 ContinuationReceipt Application::QueuePanelCommit(std::uint64_t opening) noexcept
 {
     const auto receipt = QueueHostInput(HostPanelOkInput{opening});
+#if defined(ENABLE_TESTS)
     if (_uiBenchmark)
         NoteUiCancellationApplyReceipt(opening, receipt);
+#endif
     if (receipt.Read().outcome == HostOutcome::Pending)
     {
         _pendingPanelOpening = opening;
@@ -75,8 +77,10 @@ ContinuationReceipt Application::QueuePanelCancel(std::uint64_t opening) noexcep
     CancelHostContinuations();
     CancelColorCommit(); // direct engine acquisition can exist without a selected host input
     const auto receipt = QueueHostInput(HostPanelCancelInput{opening});
+#if defined(ENABLE_TESTS)
     if (_uiBenchmark)
         NoteUiCancellationReceipt(opening, receipt);
+#endif
     if (receipt.Read().outcome == HostOutcome::Pending)
     {
         _pendingCancelOpening        = opening;
@@ -433,8 +437,10 @@ ContinuationReceipt Application::QueueHostWrite(HostWriteFormat format, bool sav
 
 void Application::ReportHostAdmission(const ContinuationReceipt& receipt) noexcept
 {
+#if defined(ENABLE_TESTS)
     if (_uiBenchmark && _uiBenchmark->captureGradientApplyReceipt && ! _uiBenchmark->gradientApplyReceipt)
         _uiBenchmark->gradientApplyReceipt = receipt;
+#endif
     if (receipt.Read().outcome == HostOutcome::Failed)
     {
         _prompts->PostNotice(_window.get(), kNoticeMessage, IDS_STATUS_BUSY);

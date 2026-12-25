@@ -35,16 +35,22 @@ constexpr DWORD kTerminateCode        = 0xE0000001;
 constexpr DWORD kInvalidParameterCode = 0xE0000002;
 constexpr DWORD kPureCallCode         = 0xE0000003;
 constexpr DWORD kAbortCode            = 0xE0000004;
-constexpr DWORD kProbeCode            = 0xE0000005;
-constexpr wchar_t kPendingName[]      = L"pending.txt";
+#if defined(ENABLE_TESTS)
+constexpr DWORD kProbeCode = 0xE0000005;
+#endif
+constexpr wchar_t kPendingName[] = L"pending.txt";
 constexpr std::wstring_view kReportPrefix{L"RedPrism-report-"};
 
 wchar_t g_directory[kPathCapacity] = {};
 volatile LONG g_ownerThread        = 0;
 wil::unique_handle g_dumpFinished;
+#if defined(ENABLE_TESTS)
 wil::unique_handle g_competingFault;
+#endif
 std::atomic<bool> g_handlersInstalled{false};
+#if defined(ENABLE_TESTS)
 bool g_workerProbe = false; // installed before any worker is created
+#endif
 
 [[nodiscard]] bool IsPlainDirectory(const wchar_t* path) noexcept
 {
@@ -162,19 +168,23 @@ HRESULT WriteInstalledCrashReport(EXCEPTION_POINTERS* pointers, DWORD faultingTh
         {
             // A different crashing thread must not terminate the process before the owner finishes the marker.
             // Only a recursive fault on the dumping thread gives up immediately.
+#if defined(ENABLE_TESTS)
             if (g_workerProbe)
             {
                 (void)SetEvent(g_competingFault.get());
             }
+#endif
             (void)WaitForSingleObject(g_dumpFinished.get(), INFINITE);
         }
         return HRESULT_FROM_WIN32(ERROR_BUSY);
     }
+#if defined(ENABLE_TESTS)
     if (g_workerProbe && WaitForSingleObject(g_competingFault.get(), 5000) != WAIT_OBJECT_0)
     {
         // Probe failure bound, not production behavior: no dump means the two-worker gate fails decisively.
         TerminateProcess(GetCurrentProcess(), kProbeCode);
     }
+#endif
     wchar_t path[kPathCapacity];
     const bool marked = WriteMiniDump(g_directory, pointers, path, kPathCapacity, faultingThreadId) && RecordPending(g_directory, path);
     (void)SetEvent(g_dumpFinished.get());
@@ -496,6 +506,7 @@ HRESULT InstallCrashHandler(const wchar_t* directory, bool workerProbe) noexcept
     {
         return HRESULT_FROM_WIN32(GetLastError());
     }
+#if defined(ENABLE_TESTS)
     if (workerProbe)
     {
         g_competingFault.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
@@ -505,6 +516,9 @@ HRESULT InstallCrashHandler(const wchar_t* directory, bool workerProbe) noexcept
         }
     }
     g_workerProbe = workerProbe;
+#else
+    (void)workerProbe;
+#endif
     std::copy(std::begin(prepared), std::end(prepared), std::begin(g_directory));
     (void)SetUnhandledExceptionFilter(UnhandledFilter);
     (void)_set_invalid_parameter_handler(OnInvalidParameter);
@@ -526,6 +540,7 @@ void InstallWorkerTerminateHandler() noexcept
     }
 }
 
+#if defined(ENABLE_TESTS)
 void RaiseProbeCrash() noexcept
 {
 #if defined(__SANITIZE_ADDRESS__)
@@ -538,4 +553,5 @@ void RaiseProbeCrash() noexcept
     RaiseException(code, EXCEPTION_NONCONTINUABLE, 0, nullptr);
     ExitProcess(code);
 }
+#endif
 } // namespace CrashDumps

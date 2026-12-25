@@ -270,8 +270,10 @@ Application::HostOutcome Application::StartColorCommit(std::uint64_t ordinal) no
             if (status >= 0)
             {
                 _colorCommitTicket = ticket;
+#if defined(ENABLE_TESTS)
                 if (_uiBenchmark)
                     NoteUiCancellationCommitAdmitted(ticket, edit.value().openingSequence);
+#endif
             }
         }
     }
@@ -310,10 +312,14 @@ void Application::CancelColorCommit() noexcept
         if (_colorCommitTicket)
         {
             const auto original = _colorCommitTicket.value();
+#if defined(ENABLE_TESTS)
             const auto begin    = _uiBenchmark ? BeginUiCancellationStop(original) : -1;
             const bool accepted = _jobs.Cancel(original);
             if (_uiBenchmark)
                 NoteUiCancellationToken(original, accepted, begin);
+#else
+            (void)_jobs.Cancel(original);
+#endif
         }
         // A late successful worker still drops. Keep the barrier until its UI completion acknowledges that drop.
     }

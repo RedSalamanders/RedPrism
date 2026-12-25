@@ -46,6 +46,7 @@ bool ChromeHost::AdjustPanelOpen() const noexcept
     return _adjustCard != nullptr && _adjustCard->IsVisible();
 }
 
+#if defined(ENABLE_TESTS)
 bool ChromeHost::FocusAdjustRadiusForTest() noexcept
 {
     DxUi::NumericStepper* stepper = _adjustRows[static_cast<std::size_t>(AdjustRowId::Radius)].stepper;
@@ -104,6 +105,7 @@ bool ChromeHost::AdjustControlEnabledForTest(AdjustControlForTest control) const
     }
     return false;
 }
+#endif
 
 bool ChromeHost::FilterOptionsVisible() const noexcept
 {
@@ -186,7 +188,9 @@ void ChromeHost::BuildAdjustPanel(DxUi::Panel& root)
         if (! _syncing && ! _adjustInspector.busy)
         {
             _resync |= kResyncAdjust; // the editor shows the user's curve: the next push writes it back
+#if defined(ENABLE_TESTS)
             ++_adjustCallbacksForTest;
+#endif
             _events.OnCurveChanged(std::move(points));
         }
     });
@@ -213,7 +217,9 @@ void ChromeHost::BuildAdjustPanel(DxUi::Panel& root)
             return;
         }
         _resync |= kResyncAdjust;
+#if defined(ENABLE_TESTS)
         ++_adjustCallbacksForTest;
+#endif
         const LevelRange& range = Adjust::LevelsCurrent(_adjustInspector.levels);
         if (handle == 0)
         {
@@ -279,7 +285,9 @@ void ChromeHost::BuildAdjustPanel(DxUi::Panel& root)
         if (! _syncing && ! _adjustInspector.busy)
         {
             _resync |= kResyncAdjust;
+#if defined(ENABLE_TESTS)
             ++_adjustCallbacksForTest;
+#endif
             _events.OnBandChanged(index, degrees);
         }
     });
@@ -498,7 +506,9 @@ void ChromeHost::SetAdjustInspector(const AdjustInspectorState& state) noexcept
     {
         return;
     }
+#if defined(ENABLE_TESTS)
     ++_syncCounters.headers;
+#endif
     const auto hold    = HoldReports();
     const bool wasOpen = _adjustCard->IsVisible();
     _adjustInspector   = state;
