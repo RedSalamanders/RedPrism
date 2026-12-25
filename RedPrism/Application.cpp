@@ -127,6 +127,7 @@ HRESULT CalculateWindowSizeForDpi(DWORD windowStyle, DWORD extendedStyle, UINT d
 
 } // namespace
 
+#if defined(ENABLE_TESTS)
 // A solid premultiplied BGRA raster for the demo document and the self-tests across Application*.cpp (Application.h).
 [[nodiscard]] Raster SolidRaster(int width, int height, std::uint32_t argb)
 {
@@ -161,6 +162,7 @@ Guid InsertPaintedLayer(DocumentSession& session, const wchar_t* name, int width
     auto document = draft.value().Seal();
     return document && session.ApplyImportedDocument(std::move(document.value()), layer.id, L"Import Image") ? layer.id : Guid{};
 }
+#endif
 
 Application::Application(
     HINSTANCE instance, bool forceWarp, const wchar_t* screenshotPath, uint32_t screenshotDpi, const wchar_t* demo, const wchar_t* bench) noexcept
@@ -169,6 +171,7 @@ Application::Application(
       _forceWarp(forceWarp)
 {
     _session.SetColorDisplayJobsEnabled(true);
+#if defined(ENABLE_TESTS)
     if (demo != nullptr && demo[0] != L'\0')
     {
         _demo = demo;
@@ -177,6 +180,10 @@ Application::Application(
     {
         _bench = bench;
     }
+#else
+    (void)demo;
+    (void)bench;
+#endif
     if (screenshotPath && screenshotPath[0] != L'\0')
     {
         _screenshotPath = screenshotPath;
@@ -185,10 +192,14 @@ Application::Application(
         // A run that closes before its capture has failed it (exit 9), whatever else happened.
         _screenshotResult = E_PENDING;
     }
+#if defined(ENABLE_TESTS)
     if (screenshotDpi == 96 || screenshotDpi == 144 || screenshotDpi == 192)
     {
         _screenshotDpi = screenshotDpi;
     }
+#else
+    (void)screenshotDpi;
+#endif
 }
 
 Application::~Application()
@@ -212,11 +223,18 @@ HRESULT Application::InitializeProcessing() noexcept
     };
     RETURN_IF_FAILED(static_cast<HRESULT>(InitializePipelineTrace()));
     RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::Trace));
+#if defined(ENABLE_TESTS)
     RETURN_IF_FAILED(PrepareUiCancellationObservation());
     RETURN_IF_FAILED(static_cast<HRESULT>(_jobs.Initialize(_processingTestProbe ? _processingTestProbe->workerCount : 0,
                                                            {JobNoticeThunk, this},
                                                            _processingTestProbe ? _processingTestProbe->memory : MemorySource{},
                                                            UiCancellationObserver())));
+#else
+    RETURN_IF_FAILED(static_cast<HRESULT>(_jobs.Initialize(_processingTestProbe ? _processingTestProbe->workerCount : 0,
+                                                           {JobNoticeThunk, this},
+                                                           _processingTestProbe ? _processingTestProbe->memory : MemorySource{},
+                                                           {})));
+#endif
     RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::Jobs));
     if (! _jobs.RegisterOwnerWork(_ownerWork))
         return E_UNEXPECTED;
@@ -350,10 +368,12 @@ int Application::Run(int showCommand) noexcept
             return 1;
     }
 
+#if defined(ENABLE_TESTS)
     if (_uiBenchmark && FAILED(InitializeUiBenchmark()))
     {
         return 5;
     }
+#endif
 
     if (! _screenshotPath.empty())
     {
@@ -398,10 +418,12 @@ int Application::Run(int showCommand) noexcept
         {
             break;
         }
+#if defined(ENABLE_TESTS)
         if (_uiBenchmark)
         {
             AdvanceUiBenchmark();
         }
+#endif
         if (FAILED(_frameLoopFailure))
         {
             // Drawing stopped after a failure it could not get past; the close it asked for prompts to save
@@ -548,14 +570,20 @@ void Application::RenderFrame() noexcept
                     graph = owner._pendingDisplay.GraphForFrameOwner();
                 if (! graph)
                     graph = owner._committedDisplay.GraphForFrameOwner();
+#if defined(ENABLE_TESTS)
                 *source.cancellationSourceSelected = owner._uiBenchmark && owner.UiCancellationSourceSelected(graph, nullptr);
+#else
+                *source.cancellationSourceSelected = false;
+#endif
                 return graph;
             },
                                     &frameSource,
                                     selection);
         }
-        const auto* direct         = DirectDisplayDocumentForFrame();
+        const auto* direct = DirectDisplayDocumentForFrame();
+#if defined(ENABLE_TESTS)
         cancellationSourceSelected = _uiBenchmark && UiCancellationSourceSelected(nullptr, direct);
+#endif
         return _renderer.Render(_chrome.get(), &_composition, &_viewport, direct, nullptr, nullptr, selection);
     };
     HRESULT result = S_FALSE;
@@ -602,8 +630,12 @@ void Application::RenderFrame() noexcept
     {
         _failedFrames = 0;
         NoteUiFramePresentation();
+#if defined(ENABLE_TESTS)
         if (_uiBenchmark)
             NoteUiCancellationPresentation(cancellationSourceSelected);
+#else
+        (void)cancellationSourceSelected;
+#endif
     }
     else
         AbandonUiFrameLatency(); // An occluded Present is not a completed visible frame.
@@ -658,10 +690,14 @@ HostFrameState Application::ReadHostFrameState() const noexcept
 {
     // Smoke validates result ordering with the display powered off and still observes the window and system state.
     return HostFrameState{
-        .windowVisible     = _windowVisible,
-        .windowMinimized   = _windowMinimized,
-        .windowCloaked     = _windowCloaked,
-        .displayPoweredOn  = _displayPoweredOn || (_uiBenchmark && _uiBenchmark->smoke),
+        .windowVisible   = _windowVisible,
+        .windowMinimized = _windowMinimized,
+        .windowCloaked   = _windowCloaked,
+#if defined(ENABLE_TESTS)
+        .displayPoweredOn = _displayPoweredOn || (_uiBenchmark && _uiBenchmark->smoke),
+#else
+        .displayPoweredOn = _displayPoweredOn,
+#endif
         .systemSuspended   = _systemSuspended,
         .rendererSuspended = _renderer.IsSuspended(),
         .capturing         = ! _screenshotPath.empty(),
@@ -698,6 +734,7 @@ void Application::ReleaseSurfacesWhileUnseen() noexcept
     }
 }
 
+#if defined(ENABLE_TESTS)
 // Self-test diagnostics go to the debugger and, when the parent redirected it, to stderr so test logs name the check.
 void SelfTestFailure(const wchar_t* message) noexcept
 {
@@ -722,7 +759,6 @@ void SelfTestFailure(const wchar_t* message) noexcept
     (void)WriteFile(error, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
 }
 
-#if defined(ENABLE_TESTS)
 int Application::RunSelfTest() noexcept
 {
     (void)std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -3348,7 +3384,9 @@ HRESULT Application::InitializeDocument() noexcept
         _chrome->SetTool(_tool);
     }
     // A demo may pick its own tool; its layers and selection count as saved.
+#if defined(ENABLE_TESTS)
     ApplyDemo();
+#endif
     _session.history.MarkSaved();
     _documentPath.clear();
     _documentIsArchive = false;
@@ -3887,7 +3925,9 @@ void Application::CloseMainWindow() noexcept
 
 void Application::Shutdown() noexcept
 {
+#if defined(ENABLE_TESTS)
     DisarmUiCancellationTimer(); // The diagnostic event/log remain owned until after the scheduler joins Close.
+#endif
     if (_jobs.InUiCallback())
     {
         _shutdownDeferred = true;
@@ -3997,6 +4037,7 @@ void Application::Shutdown() noexcept
         owner._drag.emplace<std::monostate>();
         owner._overlaySelection.reset();
         owner._overlayLassoDraft.reset();
+#if defined(ENABLE_TESTS)
         if (owner._uiBenchmark)
         {
             // RunUiBenchmark and UiTimingCapture still borrow the state after Run returns. Keep result/
@@ -4007,6 +4048,7 @@ void Application::Shutdown() noexcept
             owner._uiBenchmark->previousImage       = {};
             owner._uiBenchmark->previousPreview     = {};
         }
+#endif
         if (auto* probe = owner._shutdownTestProbe)
         {
             APTTYPE apartment{};
@@ -4015,10 +4057,14 @@ void Application::Shutdown() noexcept
             probe->offOwner.store(GetCurrentThreadId() != probe->owner);
             probe->draftRetired.store(probe->draft.expired());
             probe->liveDraftRetired.store(probe->liveDraft.expired());
+#if defined(ENABLE_TESTS)
             probe->hostCpuRootsRetired.store(
                 std::holds_alternative<std::monostate>(owner._drag) && ! owner._overlaySelection &&
                 (! owner._uiBenchmark || (owner._uiBenchmark->fixture.layers.empty() && owner._uiBenchmark->imageImportBaseline.layers.empty() &&
                                           ! owner._uiBenchmark->previousImage.HasStorage() && ! owner._uiBenchmark->previousPreview.HasStorage())));
+#else
+            probe->hostCpuRootsRetired.store(std::holds_alternative<std::monostate>(owner._drag) && ! owner._overlaySelection);
+#endif
             probe->workerCalls.fetch_add(1);
         }
     },
@@ -4231,11 +4277,13 @@ bool Application::WaitUntilMessage(DWORD timeout) noexcept
         jobIndex         = count;
         handles[count++] = wake;
     }
+#if defined(ENABLE_TESTS)
     if (const HANDLE observation = UiCancellationWakeHandle(); observation != nullptr)
     {
         observationIndex = count;
         handles[count++] = observation;
     }
+#endif
     const DWORD waitResult = MsgWaitForMultipleObjectsEx(count, count ? handles : nullptr, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     if (waitResult == WAIT_OBJECT_0 + count || waitResult == WAIT_TIMEOUT)
     {
@@ -4270,11 +4318,13 @@ bool Application::WaitForFrameLatency() noexcept
     }
     const DWORD frameIndex = count;
     handles[count++]       = waitable;
+#if defined(ENABLE_TESTS)
     if (const HANDLE observation = UiCancellationWakeHandle(); observation != nullptr)
     {
         observationIndex = count;
         handles[count++] = observation;
     }
+#endif
     const DWORD waitResult = MsgWaitForMultipleObjectsEx(count, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     if (waitResult == WAIT_OBJECT_0 + frameIndex)
     {
@@ -4324,12 +4374,14 @@ void Application::ZoomBy(double factor) noexcept
 
 void Application::OnPointer(UINT message, WPARAM wParam, LPARAM lParam) noexcept
 {
+#if defined(ENABLE_TESTS)
     if (_uiBenchmark && _uiBenchmark->cancellation && message != WM_MOUSEMOVE && message != WM_MOUSELEAVE)
     {
         _uiBenchmark->cancellation->ambientInput = true;
         FailUiBenchmark("cancel-ambient-pointer-input");
         return;
     }
+#endif
 
     if (! _chrome)
     {
@@ -5933,15 +5985,19 @@ LRESULT CALLBACK Application::WindowProcedure(HWND window, UINT message, WPARAM 
 
 LRESULT Application::HandleMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam) noexcept
 {
+#if defined(ENABLE_TESTS)
     if (_uiBenchmark && _uiBenchmark->displayContinuityCaptured)
     {
         const bool monitorIdentityChanged =
             message == WM_MOVE && reinterpret_cast<std::uintptr_t>(MonitorFromWindow(window, MONITOR_DEFAULTTONULL)) != _uiBenchmark->initialMonitorIdentity;
         _uiBenchmark->displayContinuity.ObserveMessage(message, monitorIdentityChanged);
     }
+#endif
     switch (message)
     {
+#if defined(ENABLE_TESTS)
         case kUiBenchmarkMessage: ExecuteUiBenchmarkStep(); return 0;
+#endif
         case WM_SIZE: _windowMinimized = wParam == SIZE_MINIMIZED; return _windowMinimized ? OnSize(0, 0) : OnSize(LOWORD(lParam), HIWORD(lParam));
         case WM_GETMINMAXINFO: OnGetMinMaxInfo(window, reinterpret_cast<MINMAXINFO*>(lParam)); return 0;
         case WM_DPICHANGED:
@@ -6158,6 +6214,7 @@ LRESULT Application::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
             }
             return 0;
         case WM_TIMER:
+#if defined(ENABLE_TESTS)
             if (_uiBenchmark && OnUiCancellationTimer(wParam))
                 return 0;
             if (wParam == kUiBenchmarkTimerId && _uiBenchmark)
@@ -6166,6 +6223,7 @@ LRESULT Application::HandleMessage(HWND window, UINT message, WPARAM wParam, LPA
                 FailUiBenchmark("failure-timeout");
                 return 0;
             }
+#endif
             if (wParam == kJobIndicatorTimerId)
             {
                 OnJobIndicatorTimer();
@@ -6351,6 +6409,7 @@ LRESULT Application::OnDpiChanged(HWND window, const RECT* suggestedBounds) noex
 
 // ── Move tool (C8) ───────────────────────────────────────────────────────
 
+#if defined(ENABLE_TESTS)
 void Application::ApplyDemo() noexcept
 {
     if (! _session.Document().has_value())
@@ -6478,6 +6537,7 @@ void Application::ApplyDemo() noexcept
         OnTool(EditorTool::Shape);
     }
 }
+#endif
 
 void Application::OnTransformAction(TransformAction action, double value) noexcept
 {
@@ -7908,6 +7968,7 @@ void Application::SyncBrushCursor() noexcept
     InvalidateFrame();
 }
 
+#if defined(ENABLE_TESTS)
 namespace
 {
 // Benchmark lines go to stdout when the parent redirected it (and always to the debugger).
@@ -8074,6 +8135,7 @@ int Application::RunBenchmark() noexcept
     CloseMainWindow();
     return 0;
 }
+#endif
 
 // ── Retouch tools (C11) ───────────────────────────────────────────────────
 
@@ -8352,6 +8414,7 @@ void Application::CancelGradient() noexcept
 
 // ── Rendering, viewport and frame loop self-test (review fixes WP4) ──────────
 
+#if defined(ENABLE_TESTS)
 int Application::RunRenderingSelfTest() noexcept
 {
     if (! _chrome || ! _window)
@@ -9242,6 +9305,7 @@ int Application::RunRefusalSelfTest() noexcept
     OnTool(EditorTool::Move);
     return 0;
 }
+#endif
 
 void Application::OnShapeAction(ShapeAction action, double value) noexcept
 {

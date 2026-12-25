@@ -230,7 +230,9 @@ void ChromeHost::AttachAccessibility() noexcept
     }
     if (_accessibilityStatus == S_OK)
     {
+#if defined(ENABLE_TESTS)
         ++_syncCounters.publishes; // attaching publishes the first snapshot
+#endif
     }
     wil::com_ptr_nothrow<IRawElementProviderFragmentRoot> chrome;
     _accessibilityStatus = _view.GetAccessibilityProvider(chrome.put());
@@ -321,7 +323,11 @@ void ChromeHost::FlushAccessibilityPlacement() noexcept
     const DxUi::EmbeddedAccessibilityPlacement placement = AccessibilityPlacement();
     if (_view.UpdateAccessibility(placement) == S_OK)
     {
+#if defined(ENABLE_TESTS)
+#if defined(ENABLE_TESTS)
         ++_syncCounters.publishes;
+#endif
+#endif
     }
     if (_accessibilityRoot)
     {
@@ -334,14 +340,20 @@ bool ChromeHost::AccessibilityBehind() const noexcept
     return _accessibilityPlacementDirty || _view.GetStatistics().preparations != _accessibilityPreparations;
 }
 
+#if defined(ENABLE_TESTS)
 bool ChromeHost::AccessibilityStaleForTest() const noexcept
 {
     return _accessibilitySite != nullptr && AccessibilityBehind();
 }
+#endif
 
 bool ChromeHost::AccessibilityListened() const noexcept
 {
+#if defined(ENABLE_TESTS)
     return _accessibilityListenerForTest.has_value() ? _accessibilityListenerForTest.value() : UiaClientsAreListening() != FALSE;
+#else
+    return UiaClientsAreListening() != FALSE;
+#endif
 }
 
 void ChromeHost::PublishAccessibilityForClient() noexcept

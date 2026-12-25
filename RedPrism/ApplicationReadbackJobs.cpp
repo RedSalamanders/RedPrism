@@ -51,6 +51,7 @@ HRESULT Application::PrepareRecordedUtilityAdmission(const CanvasDocument& sourc
     return S_OK;
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunUtilityReadbackSelfTest() noexcept
 {
     enum class Mode
@@ -474,3 +475,4 @@ int Application::RunStandaloneMergeReadbackSelfTest(HINSTANCE instance) noexcept
     std::printf("%u utility-merge-boundary assertions; %u failed.\n", checks, failures);
     return failures == 0 ? 0 : 5;
 }
+#endif

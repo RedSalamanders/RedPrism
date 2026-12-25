@@ -209,6 +209,7 @@ LPCWSTR Application::CropCursor(Vec2 view) const noexcept
     return IDC_CROSS;
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunCropSelfTest() noexcept
 {
     if (! _chrome || ! _window)
@@ -316,3 +317,4 @@ int Application::RunCropSelfTest() noexcept
     }
     return 0;
 }
+#endif

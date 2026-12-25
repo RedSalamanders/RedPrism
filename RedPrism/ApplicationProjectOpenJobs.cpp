@@ -390,6 +390,7 @@ HRESULT Application::StartProjectOpen(const std::wstring& path) noexcept
     _hostAfterPrerequisite = HostStage::FileComplete;
     return S_OK;
 }
+#if defined(ENABLE_TESTS)
 int Application::RunProjectOpenSelfTest() noexcept
 {
     enum class Mode
@@ -994,3 +995,4 @@ int Application::RunProjectOpenSelfTest() noexcept
     }
     return 0;
 }
+#endif

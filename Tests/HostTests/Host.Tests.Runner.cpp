@@ -226,9 +226,16 @@ void TestCommandLine() noexcept
     Expect(RedPrismFindSwitch(L"--self-test") != nullptr, "cli.self-test");
     const auto productionHelp = RedPrismFormatCommandLineHelp(false);
     Expect(productionHelp.find(L"--self-test") == std::wstring::npos && productionHelp.find(L"--crash-probe") == std::wstring::npos &&
-               productionHelp.find(L"--capture") != std::wstring::npos && productionHelp.find(L"--screenshot") != std::wstring::npos &&
-               productionHelp.find(L"--bench") != std::wstring::npos && productionHelp.find(L"kernels-smoke") != std::wstring::npos,
-           "cli.production-help-lists-capture-and-benchmarks-without-test-modes");
+               productionHelp.find(L"--bench") == std::wstring::npos && productionHelp.find(L"kernels-smoke") == std::wstring::npos &&
+               productionHelp.find(L"--demo") == std::wstring::npos && productionHelp.find(L"--dpi") == std::wstring::npos &&
+               productionHelp.find(L"--isa") == std::wstring::npos && productionHelp.find(L"--capture") != std::wstring::npos &&
+               productionHelp.find(L"--screenshot") != std::wstring::npos,
+           "cli.production-help-lists-capture-without-test-modes");
+    const auto testHelp = RedPrismFormatCommandLineHelp(true);
+    Expect(testHelp.find(L"--self-test") != std::wstring::npos && testHelp.find(L"--crash-probe") != std::wstring::npos &&
+               testHelp.find(L"--bench") != std::wstring::npos && testHelp.find(L"--demo") != std::wstring::npos &&
+               testHelp.find(L"--dpi") != std::wstring::npos && testHelp.find(L"--isa") != std::wstring::npos,
+           "cli.test-help-lists-all-test-modes");
     Expect(RedPrismFindSwitch(L"--capture") == &RedPrismSwitchInfo(RedPrismSwitch::Screenshot) &&
                RedPrismFindSwitch(L"--screenshot") == &RedPrismSwitchInfo(RedPrismSwitch::Screenshot),
            "cli.capture-aliases");

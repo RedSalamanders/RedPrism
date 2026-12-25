@@ -1550,6 +1550,7 @@ D2D1_RECT_F ChromeHost::LayerMaskBadgeBoundsDip(std::size_t index) const noexcep
     return metrics.hasBadge ? metrics.badgeRect : D2D1::RectF();
 }
 
+#if defined(ENABLE_TESTS)
 D2D1_RECT_F ChromeHost::LayerRowExpanderBoundsDipForTest(std::size_t index) const noexcept
 {
     if (! _attached || _layers == nullptr || index >= _treeModel.RowsView().size())
@@ -1563,6 +1564,7 @@ D2D1_RECT_F ChromeHost::FlipHorizontalBoundsDipForTest() const noexcept
     const bool shown = _attached && _transformHeader != nullptr && _transformHeader->IsVisible() && _flipHorizontal != nullptr && _flipHorizontal->IsVisible();
     return shown ? _flipHorizontal->GetBounds() : D2D1::RectF();
 }
+#endif
 
 std::optional<ChromeHost::LayerTargetPress> ChromeHost::LayerTargetAt(float xPixels, float yPixels) const
 {
@@ -1599,6 +1601,7 @@ std::optional<ChromeHost::LayerTargetPress> ChromeHost::LayerTargetAt(float xPix
     return std::nullopt;
 }
 
+#if defined(ENABLE_TESTS)
 DxUi::TreeItemData ChromeHost::LayerRowItemForTest(std::size_t index) const
 {
     DxUi::TreeItemData item;
@@ -1661,6 +1664,7 @@ int ChromeHost::HitKindForTest(float xPixels, float yPixels) noexcept
     }
     return 8;
 }
+#endif
 
 void ChromeHost::ArrangeNotice() noexcept
 {
@@ -2413,6 +2417,7 @@ bool ChromeHost::OpenMenuByMnemonic(wchar_t mnemonic) noexcept
     return opened;
 }
 
+#if defined(ENABLE_TESTS)
 void ChromeHost::SetMenusRecordOnlyForTest(bool recordOnly) noexcept
 {
     _menusRecordOnly = recordOnly;
@@ -2423,17 +2428,21 @@ void ChromeHost::SetCommandProbeForTest(std::function<void(int)> probe) noexcept
 {
     _commandProbe = std::move(probe);
 }
+#endif
 
 void ChromeHost::RunCommand(int command) noexcept
 {
+#if defined(ENABLE_TESTS)
     if (_commandProbe)
     {
         _commandProbe(command);
         return;
     }
+#endif
     _events.OnCommand(command);
 }
 
+#if defined(ENABLE_TESTS)
 std::optional<std::size_t> ChromeHost::TakeRecordedMenuForTest() noexcept
 {
     const std::optional<std::size_t> recorded = _recordedMenu;
@@ -2531,6 +2540,7 @@ std::wstring ChromeHost::PaletteSwapTooltipForTest() const
     const DxUi::Control* swap = _railPalette != nullptr ? _railPalette->SwapZone() : nullptr;
     return swap != nullptr ? std::wstring(swap->GetTooltipText()) : std::wstring{};
 }
+#endif
 
 void ChromeHost::OnSplitterChange(DxUi::SplitterChange change) noexcept
 {
@@ -2686,6 +2696,7 @@ void ChromeHost::SetPalette(uint32_t foregroundArgb, uint32_t backgroundArgb, st
     }
 }
 
+#if defined(ENABLE_TESTS)
 uint32_t ChromeHost::ForegroundWellForTest() const noexcept
 {
     return _railPalette != nullptr ? _railPalette->ForegroundSwatch() : 0u;
@@ -2695,6 +2706,7 @@ uint32_t ChromeHost::BackgroundWellForTest() const noexcept
 {
     return _railPalette != nullptr ? _railPalette->BackgroundSwatch() : 0u;
 }
+#endif
 
 void ChromeHost::SetActiveLayerOpacity(std::optional<double> opacity) noexcept
 {
@@ -2852,7 +2864,9 @@ void ChromeHost::SetDocumentTitle(std::wstring title, bool dirty)
     _documentTitle = title;
     _tabs->SetTabTitle(0, dirty ? FormatStringResource(nullptr, IDS_DIRTY_MARK, title) : std::move(title));
     _accessibleStructureChanged = true; // the tab's name
+#if defined(ENABLE_TESTS)
     ++_syncCounters.texts;
+#endif
 }
 
 void ChromeHost::SetStatus(std::wstring zoom, std::wstring size, std::wstring tool)
@@ -2867,7 +2881,9 @@ void ChromeHost::SetStatus(std::wstring zoom, std::wstring size, std::wstring to
         if (_status->GetSectionText(index) != text)
         {
             _status->SetSectionText(index, std::move(text));
+#if defined(ENABLE_TESTS)
             ++_syncCounters.texts;
+#endif
         }
     };
     section(0, zoom);
@@ -2951,7 +2967,9 @@ void ChromeHost::SetUndoRedoNames(const std::wstring& undoName, const std::wstri
     shown.redoName = redoName;
     shown.canUndo  = canUndo;
     shown.canRedo  = canRedo;
+#if defined(ENABLE_TESTS)
     ++_syncCounters.menus;
+#endif
     // The name from the STRINGTABLE, the chord from the effective table (a replaced Undo shows its replacement).
     const std::wstring undo = CommandMenuCaption(
         undoName.empty() ? LoadStringResource(nullptr, IDS_CMD_UNDO) : FormatStringResource(nullptr, IDS_CMD_UNDO_NAMED, undoName), kCommandUndo);
@@ -2973,7 +2991,9 @@ void ChromeHost::SetEditTargets(bool masksTargeted, bool transformsSelection, bo
     shown.transformsSelection = transformsSelection;
     shown.clipped             = clipped;
     shown.merge               = merge;
+#if defined(ENABLE_TESTS)
     ++_syncCounters.menus;
+#endif
     const auto rename = [this](HMENU menu, int command, UINT stringId) { SetMenuCaption(menu, command, CommandMenuCaption(stringId, command), MF_ENABLED); };
     HMENU edit        = _menus[static_cast<std::size_t>(MenuIndex::Edit)].get();
     HMENU layer       = _menus[static_cast<std::size_t>(MenuIndex::Layer)].get();
@@ -2996,7 +3016,9 @@ void ChromeHost::SetMaskCommands(bool present, bool targeted, bool linked, bool 
     shown.maskTargeted = targeted;
     shown.maskLinked   = linked;
     shown.maskEnabled  = enabled;
+#if defined(ENABLE_TESTS)
     ++_syncCounters.menus;
+#endif
     HMENU layer        = _menus[static_cast<std::size_t>(MenuIndex::Layer)].get();
     const UINT state   = present ? MF_ENABLED : MF_GRAYED;
     const auto caption = [&](int command, UINT stringId) { SetMenuCaption(layer, command, CommandMenuCaption(stringId, command), state); };
@@ -3093,7 +3115,9 @@ void ChromeHost::SetLayers(std::vector<HierarchyEntry> rows, const std::optional
     {
         return;
     }
+#if defined(ENABLE_TESTS)
     ++_syncCounters.layerRows;
+#endif
     _accessibleStructureChanged = true;
     // RF-506: also rebuilds each row's display text and Mask badge once, not per paint.
     _treeModel.SetRows(std::move(rows), active, maskTargeted);
@@ -3121,7 +3145,9 @@ void ChromeHost::SetPreparedLayers(const std::shared_ptr<const PreparedLayerRows
     const bool resync = TakeResync(kResyncLayers);
     if (! resync && _treeModel.preparedMode && rows == _treeModel.preparedRows && active == _treeModel.active && maskTargeted == _treeModel.maskTargeted)
         return;
+#if defined(ENABLE_TESTS)
     ++_syncCounters.layerRows;
+#endif
     _accessibleStructureChanged = true;
     // String-table badge captions are small, cached once; row names/hidden labels are already prepared.
     if (_treeModel.maskBadge.empty())
@@ -3154,10 +3180,12 @@ void ChromeHost::SetPreparedLayerRetry(bool available) noexcept
     ShowControl(_opacity, ! available);
 }
 
+#if defined(ENABLE_TESTS)
 D2D1_RECT_F ChromeHost::LayerRetryBoundsDipForTest() const noexcept
 {
     return _layerRetry && _layerRetry->IsVisible() ? _layerRetry->GetBounds() : D2D1::RectF();
 }
+#endif
 
 void ChromeHost::Layout(UINT widthPixels, UINT heightPixels, float dpi) noexcept
 {
@@ -3383,6 +3411,7 @@ void ChromeHost::ReleaseFocusForPress(const DxUi::PointerEvent& event) noexcept
     controls.SetFocusControl(nullptr);
 }
 
+#if defined(ENABLE_TESTS)
 void ChromeHost::FocusLayerOpacityForTest() noexcept
 {
     // The stepper is a panel, which DxUi never focuses: a click on the value focuses its text field.
@@ -3413,6 +3442,7 @@ bool ChromeHost::ForceTooltipForTest() noexcept
     (void)_view.Controls().DebugAdvanceTooltipDelayForTest();
     return _view.Controls().HasTooltip();
 }
+#endif
 
 bool ChromeHost::DispatchCharacter(wchar_t character, UINT modifiers) noexcept
 {
@@ -3553,7 +3583,9 @@ void ChromeHost::SetTransformInspector(const TransformInspectorState& state) noe
         _accessibleStructureChanged = true; // the title names the target
     }
     _transformInspector = state;
+#if defined(ENABLE_TESTS)
     ++_syncCounters.headers;
+#endif
     const auto hold = HoldReports();
     _transformTitle->SetText(LoadStringResource(nullptr, state.targetsMask ? IDS_TRANSFORM_MASK_TITLE : IDS_TRANSFORM_TITLE));
     const bool numbers = state.enabled && ! state.distorted;
@@ -3609,7 +3641,9 @@ void ChromeHost::SetTransformOverlay(const std::optional<TransformOverlayGeometr
     const bool moved = _overlay->SetGeometry(converted);
     if (_overlay->SetGuides(_guideXsDip, _guideYsDip) || moved)
     {
+#if defined(ENABLE_TESTS)
         ++_syncCounters.overlays;
+#endif
     }
 }
 
@@ -3705,7 +3739,9 @@ void ChromeHost::SetSelectionInspector(const SelectionInspectorState& state) noe
         return;
     }
     _selectionInspector = state;
+#if defined(ENABLE_TESTS)
     ++_syncCounters.headers;
+#endif
     // Values only: the next Prepare arranges the slots the state wants (never SetBounds from a chrome callback).
     const auto hold = HoldReports();
     _selectionTitle->SetText(LoadStringResource(nullptr, EditorToolNameId(state.tool)));
@@ -3738,8 +3774,12 @@ void ChromeHost::SetSelectionOutline(std::vector<std::vector<D2D1_POINT_2F>> loo
 {
     if (! _overlay)
         return;
+#if defined(ENABLE_TESTS)
     ++_syncCounters.overlays;
+#endif
+#if defined(ENABLE_TESTS)
     ++_syncCounters.selectionOutlines;
+#endif
     std::optional<std::uint64_t> memory = sizeof(loops);
     const auto add                      = [&](std::uint64_t count, std::uint64_t width) noexcept
     {
@@ -3755,7 +3795,9 @@ void ChromeHost::SetSelectionOutline(std::vector<std::vector<D2D1_POINT_2F>> loo
     // Reuse the existing counters traversal; no extra outline pass on the reference route.
     for (const auto& loop : loops)
     {
+#if defined(ENABLE_TESTS)
         _syncCounters.selectionVertices += loop.size();
+#endif
         add(loop.capacity(), sizeof(D2D1_POINT_2F));
         add(1, 256); // Supported allocator/Debug iterator bookkeeping.
     }
@@ -3766,12 +3808,20 @@ bool ChromeHost::SetPreparedSelectionOutline(PreparedSelectionOutline outline, s
 {
     if (! _overlay || ! outline.HasStorage())
         return false;
+#if defined(ENABLE_TESTS)
     const auto points = outline.PointCount();
+#endif
     if (! _overlay->SetPreparedSelectionOutline(std::move(outline), retired))
         return false;
+#if defined(ENABLE_TESTS)
     ++_syncCounters.overlays;
+#endif
+#if defined(ENABLE_TESTS)
     ++_syncCounters.selectionOutlines;
+#endif
+#if defined(ENABLE_TESTS)
     _syncCounters.selectionVertices += points;
+#endif
     return true;
 }
 
@@ -3789,11 +3839,16 @@ void ChromeHost::SetSelectionMapping(Vec2 originPixels, double pixelsPerDocument
         _overlay->SetSelectionMapping(D2D1::Point2F(static_cast<float>(originPixels.x * dipPerPixel), static_cast<float>(originPixels.y * dipPerPixel)),
                                       static_cast<float>(pixelsPerDocumentPixel * dipPerPixel)))
     {
+#if defined(ENABLE_TESTS)
         ++_syncCounters.overlays;
+#endif
+#if defined(ENABLE_TESTS)
         ++_syncCounters.selectionMappings;
+#endif
     }
 }
 
+#if defined(ENABLE_TESTS)
 D2D1_MATRIX_3X2_F ChromeHost::SelectionMappingForTest() const noexcept
 {
     return _overlay ? _overlay->SelectionMappingForTest() : D2D1::Matrix3x2F::Identity();
@@ -3819,6 +3874,7 @@ const std::vector<CanvasOverlay::OutlineLoop>* ChromeHost::SelectionOutlineForTe
 {
     return _overlay ? &_overlay->SelectionOutlineForTest() : nullptr;
 }
+#endif
 
 void ChromeHost::SetSelectionPaintExternal(bool external) noexcept
 {
@@ -3858,7 +3914,9 @@ void ChromeHost::SetLassoDraft(std::optional<CanvasOverlay::Draft> draft) noexce
     }
     if (_overlay->SetDraft(std::move(draft)))
     {
+#if defined(ENABLE_TESTS)
         ++_syncCounters.overlays;
+#endif
     }
 }
 
@@ -3955,7 +4013,9 @@ void ChromeHost::SetBrushInspector(const BrushInspectorState& state) noexcept
         return;
     }
     _brushInspector = state;
+#if defined(ENABLE_TESTS)
     ++_syncCounters.headers;
+#endif
     // Values only; the next Prepare arranges the slots the state wants.
     const auto hold = HoldReports();
     _brushTitle->SetText(LoadStringResource(nullptr, EditorToolNameId(state.tool)));
@@ -3993,7 +4053,9 @@ void ChromeHost::SetBrushCursor(std::optional<CanvasOverlay::BrushCursor> cursor
     }
     if (_overlay->SetBrushCursor(cursor))
     {
+#if defined(ENABLE_TESTS)
         ++_syncCounters.overlays;
+#endif
     }
 }
 
@@ -4065,7 +4127,9 @@ void ChromeHost::SetGradientInspector(const GradientInspectorState& state) noexc
         return;
     }
     _gradientInspector = state;
+#if defined(ENABLE_TESTS)
     ++_syncCounters.headers;
+#endif
     // Values only; the next Prepare arranges the slots the state wants.
     const auto hold = HoldReports();
     _gradientShape->SetSelectedIndex(static_cast<size_t>(std::clamp(state.shape, 0, 1)));
@@ -4128,7 +4192,9 @@ void ChromeHost::SetShapeInspector(const ShapeInspectorState& state) noexcept
         return;
     }
     _shapeInspector = state;
+#if defined(ENABLE_TESTS)
     ++_syncCounters.headers;
+#endif
     const auto hold = HoldReports();
     _shapeKind->SetSelectedIndex(static_cast<size_t>(std::clamp(state.kind, 0, 1)));
     _shapeKind->SetEnabled(state.enabled);
@@ -4150,7 +4216,9 @@ void ChromeHost::SetGradientLine(std::optional<std::pair<D2D1_POINT_2F, D2D1_POI
     }
     if (_overlay->SetGradientLine(line))
     {
+#if defined(ENABLE_TESTS)
         ++_syncCounters.overlays;
+#endif
     }
 }
 
@@ -4167,7 +4235,9 @@ void ChromeHost::SetShapeDraft(std::optional<CanvasOverlay::ShapeDraftOverlay> d
     }
     if (_overlay->SetShapeDraft(draft))
     {
+#if defined(ENABLE_TESTS)
         ++_syncCounters.overlays;
+#endif
     }
 }
 
@@ -4183,7 +4253,9 @@ void ChromeHost::SetSampleRing(std::optional<CanvasOverlay::SampleRing> ring) no
     }
     if (_overlay->SetSampleRing(ring))
     {
+#if defined(ENABLE_TESTS)
         ++_syncCounters.overlays;
+#endif
     }
 }
 
@@ -4199,7 +4271,9 @@ void ChromeHost::SetCloneSourceMark(std::optional<D2D1_POINT_2F> point) noexcept
     }
     if (_overlay->SetCloneSource(point))
     {
+#if defined(ENABLE_TESTS)
         ++_syncCounters.overlays;
+#endif
     }
 }
 

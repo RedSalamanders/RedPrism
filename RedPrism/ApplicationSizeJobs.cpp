@@ -373,10 +373,12 @@ private:
             auto& parent         = *static_cast<SizingJob*>(raw);
             parent._finalApplied = applied;
             parent._finalOutcome = outcome;
+#if defined(ENABLE_TESTS)
             // Count only the actual selected original's completed handoff, after rows/GPU publication
             // and worker retirement. The existing benchmark also requires the exact current graph/rows.
             if (applied && parent._owner._uiBenchmark && parent._owner._uiBenchmark->sizeOnly)
                 ++parent._owner._uiBenchmark->sizeFinalPublications;
+#endif
         };
         return Application::MakeSizeFinalForWork(&_owner,
                                                  callbacks,
@@ -504,6 +506,7 @@ HRESULT Application::StartSizing(std::variant<CanvasSizeOptions, ImageSizeOption
     return S_OK;
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunSizingWorkSelfTest() noexcept
 {
     // The prior fixture ends with document/history/display readers and asynchronous retirement.
@@ -958,3 +961,4 @@ int Application::RunSizingWorkSelfTest() noexcept
     std::fprintf(stderr, "%s sizing-clipboard-retirement.last-baseline-reader-release-acknowledges-original-refund\n", refunded ? "PASS" : "FAIL");
     return replaced && refunded ? 0 : 5;
 }
+#endif

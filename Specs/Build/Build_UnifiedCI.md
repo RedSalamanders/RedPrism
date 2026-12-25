@@ -191,9 +191,12 @@ job outputs; they establish argument/error handling only, never hosted execution
 ProductionOnly excludes standalone Tests projects and preserves the production x64 ISA gate; compiler ISA control
 fixtures stay in the test role. package.ps1 -SkipBuild retains runtime/import closure and native clean-extraction smoke.
 
-RedPrism production sets RedPrismEnableTests=false, excludes embedded test translation units and standalone test
-projects, and refuses self-test/crash-probe dispatch before startup. Ordinary local and CI test builds keep the complete
-existing tests enabled. Build receipts bind that role; ZIP smoke checks refusal plus a real hidden WARP startup capture.
+RedPrism production sets RedPrismEnableTests=false, excludes embedded test translation units, benchmark translation
+units, self-tests, TestGates, fault-injection hooks, hot-path test counters, and standalone test projects, and
+refuses `--self-test`, `--crash-probe*`, `--bench`, `--demo`, `--dpi`, and `--isa` with exit `2` before startup
+(`--capture`, `--screenshot`, and `--redmonitor-probe` stay as documented zero-overhead exceptions). Ordinary local
+and CI test builds keep the complete existing tests enabled. Build receipts bind that role; ZIP smoke checks
+`--help` omission, all 8 exit-`2` refusals against an isolated `LOCALAPPDATA`, plus real hidden WARP startup captures.
 
 ### Publication
 

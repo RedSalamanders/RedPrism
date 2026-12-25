@@ -406,6 +406,7 @@ HRESULT Application::StartProjectSave() noexcept
     return S_OK;
 }
 
+#if defined(ENABLE_TESTS)
 int Application::RunProjectSaveSelfTest() noexcept
 {
     enum class Mode
@@ -745,3 +746,4 @@ int Application::RunProjectSaveSelfTest() noexcept
     }
     return 0;
 }
+#endif

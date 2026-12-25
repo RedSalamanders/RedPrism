@@ -1,23 +1,24 @@
 # Command line and files
 
-Run `--help` to see the switches available in this build. Production builds include the capture and benchmark switches.
+Run `--help` to see the switches available in this build. Production Release builds keep `--warp`, `--capture`/`--screenshot`, `--help`, and `--version` (plus the `--redmonitor` / `--redmonitor-probe` integration switches); test, benchmark, demo, DPI, and ISA overrides require a test-enabled (`ENABLE_TESTS`) build.
 
-| Switch | Meaning |
-| --- | --- |
-| *(none)* | Titled editor window |
-| `--warp` | Microsoft Basic Render Driver |
-| `--self-test` | Hidden WARP self-test in test-enabled builds |
-| `--capture <png>` (alias `--screenshot <png>`) | Capture without activation, then exit (0 written, 8 capture unsupported, 9 capture failed) |
-| `--dpi 96\|144` | Layout DPI for `--capture` |
-| `--demo transform\|selection\|brush\|retouch\|adjust\|canvassize\|crop` | Populate the new document for a `--capture` (`canvassize` opens the Canvas Size card, `crop` frames the canvas with the Crop tool) |
-| `--bench brush` | Run the brush benchmark (4K document, 40 and 800 px strokes, blank and opaque layers), print `BRUSH BENCH` lines and exit |
-| `--bench kernels` | Run the CPU kernel benchmark at 3840×2160 with 10 samples; exits without window or GPU setup |
-| `--bench kernels45` | Run the CPU kernel benchmark at 8192×5464 with 10 samples; exits without window or GPU setup |
-| `--bench kernels-smoke` | Run the CPU kernel benchmark at 32×24 with 2 samples; this smoke run is not a performance measurement |
-| `--bench buffers`, `--bench buffers45` | Compare copy/adopt image-result ownership in alternating pairs at 4K or 45 MP, with identical output checksums |
-| `--crash-probe <dir>` | Crash-handler probe in test-enabled builds. Use an owned directory under `.build` |
-| `--help` | Print the catalog and exit 0 |
-| `--version` | Print the executable version and exit before opening the editor |
+| Switch | Availability | Meaning |
+| --- | --- | --- |
+| *(none)* | Production | Titled editor window |
+| `--warp` | Production | Microsoft Basic Render Driver |
+| `--capture <png>` (alias `--screenshot <png>`) | Production | Capture without activation, then exit (0 written, 8 capture unsupported, 9 capture failed) |
+| `--self-test` | `ENABLE_TESTS` only | Hidden WARP self-test |
+| `--dpi 96\|144` | `ENABLE_TESTS` only | Layout DPI for `--capture` |
+| `--demo transform\|selection\|brush\|retouch\|adjust\|canvassize\|crop` | `ENABLE_TESTS` only | Populate the new document for a `--capture` (`canvassize` opens the Canvas Size card, `crop` frames the canvas with the Crop tool) |
+| `--bench brush` | `ENABLE_TESTS` only | Run the brush benchmark (4K document, 40 and 800 px strokes, blank and opaque layers), print `BRUSH BENCH` lines and exit |
+| `--bench kernels` | `ENABLE_TESTS` only | Run the CPU kernel benchmark at 3840×2160 with 10 samples; exits without window or GPU setup |
+| `--bench kernels45` | `ENABLE_TESTS` only | Run the CPU kernel benchmark at 8192×5464 with 10 samples; exits without window or GPU setup |
+| `--bench kernels-smoke` | `ENABLE_TESTS` only | Run the CPU kernel benchmark at 32×24 with 2 samples; this smoke run is not a performance measurement |
+| `--bench buffers`, `--bench buffers45` | `ENABLE_TESTS` only | Compare copy/adopt image-result ownership in alternating pairs at 4K or 45 MP, with identical output checksums |
+| `--isa scalar\|sse2\|avx2\|avx512\|neon` | `ENABLE_TESTS` only | Override CPU kernel dispatch tier at startup |
+| `--crash-probe <dir>` | `ENABLE_TESTS` only | Crash-handler probe. Use an owned directory under `.build` |
+| `--help` | Production | Print the catalog and exit 0 |
+| `--version` | Production | Print the executable version and exit before opening the editor |
 
 Exit codes: 0 ok, 1 allocation, 2 command line or window, 5 graphics, 8 screenshot capture unsupported, 9 screenshot
 capture failed.

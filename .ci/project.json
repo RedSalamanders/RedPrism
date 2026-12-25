@@ -56,6 +56,13 @@
           "--version"
         ],
         "timeoutSeconds": 30
+      },
+      {
+        "command": "redprism",
+        "arguments": [
+          "--help"
+        ],
+        "timeoutSeconds": 30
       }
     ]
   }

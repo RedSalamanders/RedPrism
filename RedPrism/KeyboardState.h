@@ -13,6 +13,7 @@
 // at random. UI thread only.
 namespace KeyboardState
 {
+#if defined(ENABLE_TESTS)
 namespace Detail
 {
 struct Synthetic
@@ -53,25 +54,30 @@ public:
 private:
     const Detail::Synthetic _previous;
 };
+#endif
 
 // GetKeyState(key) < 0, or the self-test's keyboard while it is on.
 [[nodiscard]] inline bool Held(int virtualKey) noexcept
 {
+#if defined(ENABLE_TESTS)
     if (Detail::g_synthetic.active)
     {
         return (Detail::g_synthetic.keys[static_cast<std::size_t>(virtualKey) & 0xFFu] & 0x80u) != 0;
     }
+#endif
     return GetKeyState(virtualKey) < 0;
 }
 
 // GetKeyboardState, or the self-test's keyboard while it is on.
 [[nodiscard]] inline bool Read(std::array<BYTE, 256>& keys) noexcept
 {
+#if defined(ENABLE_TESTS)
     if (Detail::g_synthetic.active)
     {
         keys = Detail::g_synthetic.keys;
         return true;
     }
+#endif
     return GetKeyboardState(keys.data()) != FALSE;
 }
 
@@ -79,10 +85,12 @@ private:
 // itself, such as DefWindowProc's Alt handling).
 inline void Write(const std::array<BYTE, 256>& keys) noexcept
 {
+#if defined(ENABLE_TESTS)
     if (Detail::g_synthetic.active)
     {
         Detail::g_synthetic.keys = keys;
     }
+#endif
     std::array<BYTE, 256> copy = keys;
     (void)SetKeyboardState(copy.data());
 }
