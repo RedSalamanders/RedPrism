@@ -69,9 +69,11 @@ public:
     [[nodiscard]] std::uint64_t ReservedBytesOwner() const noexcept;
     [[nodiscard]] unsigned int ResourceCallsOwner() const noexcept;
     [[nodiscard]] HRESULT ResultOwner() const noexcept;
+#if defined(ENABLE_TESTS)
     // Refusal-only diagnostics installed on the owner before Run; never manufacture driver support.
     [[nodiscard]] bool RestrictConcurrencyForTest() noexcept;
     [[nodiscard]] bool SetResourceFailureForTest(unsigned int call, HRESULT error = E_FAIL) noexcept;
+#endif
 
 private:
     enum class Phase : std::uint8_t
@@ -101,11 +103,13 @@ private:
     wil::com_ptr_nothrow<ID3D11Texture2D> _texture;
     wil::com_ptr_nothrow<ID3D11ShaderResourceView> _view;
     std::atomic<Phase> _phase{Phase::Empty};
-    std::uint64_t _generation   = 0;
-    std::uint32_t _ownerThread  = 0;
-    HRESULT _result             = E_PENDING;
-    HRESULT _failureResult      = E_FAIL;
-    unsigned int _failureCall   = 2;
+    std::uint64_t _generation  = 0;
+    std::uint32_t _ownerThread = 0;
+    HRESULT _result            = E_PENDING;
+#if defined(ENABLE_TESTS)
+    HRESULT _failureResult    = E_FAIL;
+    unsigned int _failureCall = 2;
+#endif
     unsigned int _resourceCalls = 0;
     bool _concurrentCreates     = false;
 };

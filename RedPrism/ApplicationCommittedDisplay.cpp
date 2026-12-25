@@ -2,7 +2,9 @@
 // strokes, utilities, rows and complete resource admission have also been migrated and qualified.
 #include "Application.h"
 #include "PreparedRasterPreview.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ApplicationProcessingTestProbe.h"
+#endif
 
 HRESULT Application::InitializeRecordedCommandsOwner() noexcept
 {
@@ -16,6 +18,7 @@ HRESULT Application::InitializeRecordedCommandsOwner() noexcept
     return S_OK;
 }
 
+#if defined(ENABLE_TESTS)
 bool Application::EnableCommittedDisplayForTest(bool allowHidden) noexcept
 {
     return InitializePreparedDisplayOwner(allowHidden);
@@ -51,6 +54,7 @@ bool Application::InitializePreparedDisplayOwner(bool allowHidden) noexcept
     _committedDisplay.RequestOwner();
     return true;
 }
+#endif
 
 bool Application::DescribeCommittedDisplayOwner(CommittedDisplayDescriptor& descriptor) noexcept
 {
@@ -74,8 +78,12 @@ void Application::CommittedDisplayPublishedOwner(RecordedDisplayGraph* graph) no
     _acknowledgedCommittedDisplay = graph;
     _committedDisplayFailure      = S_OK;
     _committedDisplayFailureKey.reset();
+#if defined(ENABLE_TESTS)
     if (_processingTestProbe && _processingTestProbe->committedDisplayPublished)
         _processingTestProbe->committedDisplayPublished(_processingTestProbe->context, graph);
+#else
+    (void)graph;
+#endif
     InvalidateFrame();
 }
 

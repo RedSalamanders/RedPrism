@@ -4907,7 +4907,9 @@ void DestroyRetiredBrushOwner(DeferredReleaseNode* node) noexcept
     const std::unique_ptr<RetiredBrushOwner> owner(static_cast<RetiredBrushOwner*>(node));
     // The graphics borrow ended before publication to the retirement consumer. The whole tile/vector/hash
     // graph and all retained rasters are destroyed here, before this owner's admission acknowledgement.
+#if defined(ENABLE_TESTS)
     assert(! owner->stroke->HasCoverageEngineForTest());
+#endif
 }
 
 void ReleasePrivateBrushOwner(RetiredBrushOwner* raw) noexcept

@@ -171,12 +171,14 @@ struct SelectionOutlineGestureState
     // Optional host final-publication stages; null preserves the explicit CPU reference route.
     // Complete final-display ceilings are admitted before Submit; continuing output forbids growth.
     std::uint64_t pixelFinalCpuBytes = 0, pixelFinalGpuBytes = 0;
+#if defined(ENABLE_TESTS)
     // Optional worker-only reached-resource fixture. Configured before the original resumes;
     // borrows only an event gate through workObserver, never an Application/session/device.
     void (*pixelFinalPreparedForTest)(void*, void* shutdownEvent) noexcept = nullptr;
-    SelectionPixelFinalFactory pixelFinalFactory                           = nullptr;
-    void* pixelFinalHost                                                   = nullptr;
-    std::uint32_t pixelFinalOwnerThread                                    = 0; // Factory configuration is immutable from Submit through completion.
+#endif
+    SelectionPixelFinalFactory pixelFinalFactory = nullptr;
+    void* pixelFinalHost                         = nullptr;
+    std::uint32_t pixelFinalOwnerThread          = 0; // Factory configuration is immutable from Submit through completion.
     std::optional<JobResult> pixelFinalOutcome;
     bool pixelFinalClosed            = false;
     bool pixelFinalWaitingForDisplay = false; // Owner-only phase observation; never publication authority.

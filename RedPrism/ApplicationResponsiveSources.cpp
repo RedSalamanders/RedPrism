@@ -1,5 +1,6 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ApplicationProcessingTestProbe.h"
 
 // One cold-start owner path for the already qualified prepared display, rows and stroke engines.
@@ -45,3 +46,4 @@ bool Application::InitializeResponsiveSourcesOwner(bool allowHidden, bool includ
     _asyncSelectionCursorEnabled = _asyncSelectionCursorEnabled || includeSelection;
     return true;
 }
+#endif

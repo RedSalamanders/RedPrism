@@ -1,7 +1,9 @@
 #include "Application.h"
 
 #include "RecordedDocumentReadbackJob.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ColorWorkTestGate.h"
+#endif
 #include "SharedPublicationMemory.h"
 
 #include <algorithm>
@@ -66,8 +68,12 @@ public:
                        std::uint64_t opening,
                        D3D11_BOX region,
                        UtilityReadbackAdmission::Envelope envelope,
-                       GpuResidencyReservation reservation,
-                       std::shared_ptr<ColorWorkTestGate> gate) noexcept
+                       GpuResidencyReservation reservation
+#if defined(ENABLE_TESTS)
+                       ,
+                       std::shared_ptr<ColorWorkTestGate> gate
+#endif
+                       ) noexcept
         : RecordedDocumentReadbackJob(owner._jobs,
                                       owner._gpuWork,
                                       owner._recordedCommands,
@@ -80,8 +86,11 @@ public:
           _owner(owner),
           _stamp(stamp),
           _opening(opening),
-          _retirement(envelope.cpuBytes),
+          _retirement(envelope.cpuBytes)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(std::move(gate))
+#endif
     {
     }
     ~HueReadbackHostJob() override
@@ -100,8 +109,10 @@ private:
     {
         if (! Current() || _owner._historyWork.CancelRequested(_stamp))
             return E_ABORT;
+#if defined(ENABLE_TESTS)
         if (_owner._hueCapturesForTest)
             ++*_owner._hueCapturesForTest;
+#endif
         document = _owner._session.Document().value(); // Committed source, never the panel preview.
         return S_OK;
     }
@@ -129,6 +140,7 @@ private:
             return {JobStatus::Cancelled};
         if (! image.HasStorage() || image.Width() != 1 || image.Height() != 1 || image.Format() != RasterFormat::Bgra8888)
             return {JobStatus::Failed, E_UNEXPECTED};
+#if defined(ENABLE_TESTS)
         if (_gate)
         {
             _gate->captureReservationHeld.store(context.reservedMemoryBytes >= _retirement);
@@ -137,6 +149,7 @@ private:
             if (held.status != JobStatus::Finished)
                 return held;
         }
+#endif
         _hue = DocumentSession::SampledHue(image, {0, 0}); // Unchanged legacy straight-color formula.
         return {};
     }
@@ -160,7 +173,9 @@ private:
     const std::uint64_t _opening;
     const std::uint64_t _retirement;
     std::optional<double> _hue;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ColorWorkTestGate> _gate;
+#endif
     std::unique_ptr<HueReadbackPayload, RetireHueReadback> _payload;
 };
 #pragma warning(pop)
@@ -187,8 +202,12 @@ HRESULT Application::StartHueReadbackOwner(std::uint64_t opening) noexcept
     HRESULT error = E_OUTOFMEMORY;
     try
     {
+#if defined(ENABLE_TESTS)
         std::unique_ptr<Job> job =
             std::make_unique<HueReadbackHostJob>(*this, _hueReadbackStamp.value(), opening, region, envelope, std::move(reservation), _hueReadbackTestGate);
+#else
+        std::unique_ptr<Job> job = std::make_unique<HueReadbackHostJob>(*this, _hueReadbackStamp.value(), opening, region, envelope, std::move(reservation));
+#endif
         JobTicket ticket;
         error = static_cast<HRESULT>(_jobs.Submit(job,
                                                   {.kind                  = JobClass::Selection,

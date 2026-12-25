@@ -1,5 +1,7 @@
 #include "Application.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ExportWorkTestGate.h"
+#endif
 
 #include "ChromeHost.h"
 #include "ExportWork.h"
@@ -79,9 +81,12 @@ public:
           _format(format),
           _options(options),
           _target(std::move(target)),
-          _write(std::move(write)),
+          _write(std::move(write))
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._exportWorkTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     ~ExportReadbackJob() override
@@ -108,8 +113,12 @@ private:
     {
         if (! _owners)
             _owners = std::make_unique<ExportReadbackOwners>(_cpuAdmission);
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->holdReadback && _gate->visits.load() == 0)
             return PassGate(context, ExportWorkTestGate::kReadbackMessage);
+#else
+        (void)context;
+#endif
         return {};
     }
     HRESULT PrepareReadbackDevice(HRESULT reason) noexcept override
@@ -127,6 +136,7 @@ private:
         const auto acknowledged = wil::scope_exit([this]() noexcept { _write->Acknowledge(); });
         if (! _write->BeginWorker(WorkerWriteCompletion::Phase::Readback))
             return {JobStatus::Cancelled};
+#if defined(ENABLE_TESTS)
         if (_gate && ! _gate->afterPublication && _gate->visits.load() == 0)
         {
             const auto result = PassGate(context);
@@ -135,26 +145,33 @@ private:
         }
         if (_gate && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         if (context.cancellation.IsCancelled())
             return {JobStatus::Cancelled};
+#if defined(ENABLE_TESTS)
         if (_gate)
             _gate->encodeAttempts.fetch_add(1);
+#endif
         _status    = _format == HostWriteFormat::Jpeg ? EncodeJpegFile(image, _options, _target, context.cancellation)
                                                       : EncodePngFile(image, _options.resolution, _target, context.cancellation);
         _published = _status == ImageCodecStatus::Ok;
+#if defined(ENABLE_TESTS)
         if (_gate)
         {
             _gate->encodedStatusForTest = _status;
             _gate->publishedForTest     = _published;
         }
+#endif
         // Encoding has returned and no future tile reads this raster. Release large CPU output on its worker.
         image = {};
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->afterPublication)
         {
             const auto result = PassGate(context);
             if (result.status != JobStatus::Finished)
                 return result;
         }
+#endif
         return _status == ImageCodecStatus::Cancelled ? JobResult{JobStatus::Cancelled} : JobResult{};
     }
     void ReadbackCompleted(JobResult result, Raster, std::uint64_t) noexcept override
@@ -207,6 +224,7 @@ private:
         _owner.InvalidateFrame(); // exports never alter the document/path/saved revision
         _owner.ResumeHostHistory(_stamp, outcome, error);
     }
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context, UINT message = ExportWorkTestGate::kMessage) noexcept
     {
         _gate->quality.store(_options.quality);
@@ -220,6 +238,7 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     Application& _owner; // owner device/completion stages only
     const HistoryWorkStamp _stamp;
     const DocumentReadAuthority _authority;
@@ -228,8 +247,10 @@ private:
     const JpegExportOptions _options;
     const ImageOutputTarget _target;
     const std::shared_ptr<WorkerWriteCompletion> _write;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ExportWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     ImageCodecStatus _status = ImageCodecStatus::Encode;
     std::unique_ptr<ExportReadbackOwners> _owners;
     bool _published = false; // published stage ownership synchronizes this worker write with owner reads
@@ -254,8 +275,10 @@ HRESULT Application::StartExportReadback(HostWriteFormat format) noexcept
     HRESULT result = E_INVALIDARG;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_exportWorkTestGate && _exportWorkTestGate->throwAdmissionFailure)
             throw std::bad_alloc{};
+#endif
         auto authority    = _session.CaptureDocumentReadAuthority();
         const auto memory = ExportReadbackMemoryBytes(_session.Document().value(), units);
         if (static_cast<std::int64_t>(_session.Document()->width) * _session.Document()->height > kMaxLayerPixels)

@@ -89,18 +89,20 @@ struct GpuWorkQueue::Impl final
     std::size_t inFlight                   = 0;
     bool registered                        = false;
     bool stopped                           = false;
-    unsigned int testBusyMaps              = 0;
-    unsigned int testCopySignalRefusals    = 0;
-    HRESULT testCopySignalFailure          = S_OK;
-    unsigned int testSkipSuccessfulMaps    = 0;
-    unsigned int testMapAttempts           = 0;
-    bool testHoldMapRecovery               = false;
-    HRESULT testRearmFailure               = S_OK;
-    HRESULT testEnqueueFailure             = S_OK;
-    HRESULT testRemovedFailure             = S_OK;
-    HRESULT testRetirementFailure          = S_OK;
-    unsigned int testRetirementRefusals    = 0;
+#if defined(ENABLE_TESTS)
+    unsigned int testBusyMaps           = 0;
+    unsigned int testCopySignalRefusals = 0;
+    HRESULT testCopySignalFailure       = S_OK;
+    unsigned int testSkipSuccessfulMaps = 0;
+    unsigned int testMapAttempts        = 0;
+    bool testHoldMapRecovery            = false;
+    HRESULT testRearmFailure            = S_OK;
+    HRESULT testEnqueueFailure          = S_OK;
+    HRESULT testRemovedFailure          = S_OK;
+    HRESULT testRetirementFailure       = S_OK;
+    unsigned int testRetirementRefusals = 0;
     JobTicket testRetirementTarget;
+#endif
     GpuReadbackStatistics statistics;
 
     void CheckOwner() const noexcept
@@ -254,11 +256,13 @@ struct GpuWorkQueue::Impl final
 
     HRESULT SignalCopyCompletion(Slot& slot) noexcept
     {
+#if defined(ENABLE_TESTS)
         if (testCopySignalRefusals && FAILED(testCopySignalFailure))
         {
             --testCopySignalRefusals;
             return testCopySignalFailure; // Refuse before issuing any signal; never fabricate an event.
         }
+#endif
         HRESULT result = S_OK;
         if (slot.copyRoute == GpuCapabilities::CompletionRoute::MonitoredFence)
         {
@@ -472,7 +476,11 @@ HRESULT GpuWorkQueue::Initialize(JobScheduler& scheduler, OwnerWorkMultiplexer* 
     return S_OK;
 }
 
+#if defined(ENABLE_TESTS)
 HRESULT GpuWorkQueue::Bind(ID3D11Device* device, ID3D11DeviceContext* context, bool forceEventForTest) noexcept
+#else
+HRESULT GpuWorkQueue::Bind(ID3D11Device* device, ID3D11DeviceContext* context) noexcept
+#endif
 {
     if (! _impl || _impl->stopped)
         return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
@@ -482,10 +490,14 @@ HRESULT GpuWorkQueue::Bind(ID3D11Device* device, ID3D11DeviceContext* context, b
     HRESULT result = GpuCapabilities::Probe(device, context, report);
     if (FAILED(result))
         return result;
+#if defined(ENABLE_TESTS)
     const auto route = forceEventForTest && report.dxgiDevice2Available && SUCCEEDED(report.dxgiDevice2QueryResult)
                            ? GpuCapabilities::CompletionRoute::EnqueueSetEvent
                        : forceEventForTest ? GpuCapabilities::CompletionRoute::None
                                            : GpuCapabilities::SelectCompletionRoute(report);
+#else
+    const auto route = GpuCapabilities::SelectCompletionRoute(report);
+#endif
     if (route == GpuCapabilities::CompletionRoute::None)
         return E_NOINTERFACE;
     wil::com_ptr_nothrow<ID3D11DeviceContext4> context4;
@@ -647,11 +659,13 @@ HRESULT GpuWorkQueue::EnqueueRetirementCompletion(const GpuCompletionContext& ca
     const HRESULT removed = captured._device->GetDeviceRemovedReason();
     if (FAILED(removed))
         return removed; // Caller may separately treat confirmed removal as retirement, never this refusal callback.
+#if defined(ENABLE_TESTS)
     if (self.testRetirementRefusals && FAILED(self.testRetirementFailure) && (self.testRetirementTarget.generation == 0 || self.testRetirementTarget == ticket))
     {
         --self.testRetirementRefusals;
         return self.testRetirementFailure;
     }
+#endif
     const HRESULT admitted = self.Admit(1, 1, ticket, nullptr, nullptr, {}, nullptr);
     if (FAILED(admitted))
         return admitted;
@@ -800,7 +814,11 @@ bool GpuWorkQueue::HasReady() const noexcept
     {
         if ((slot.state == Impl::State::Pending && (slot.retired || (_impl->inFlight < kMaxInFlight && _impl->CanRecord(slot)))) ||
             (slot.state == Impl::State::Quarantined && slot.retirementArmed) ||
+#if defined(ENABLE_TESTS)
             (slot.state == Impl::State::Waiting && ! (slot.mapDeferred && _impl->testHoldMapRecovery) && slot.ready.load(std::memory_order_acquire)))
+#else
+            (slot.state == Impl::State::Waiting && slot.ready.load(std::memory_order_acquire)))
+#endif
             return true;
     }
     return false;
@@ -815,7 +833,11 @@ void GpuWorkQueue::Pump() noexcept
     for (std::size_t index = 0; index < self.slots.size(); ++index)
     {
         auto& slot = self.slots[index];
+#if defined(ENABLE_TESTS)
         if (slot.state != Impl::State::Waiting || (slot.mapDeferred && self.testHoldMapRecovery) || ! slot.ready.exchange(false, std::memory_order_acquire))
+#else
+        if (slot.state != Impl::State::Waiting || ! slot.ready.exchange(false, std::memory_order_acquire))
+#endif
             continue;
         if (slot.copyRetirementOnly)
         {
@@ -842,7 +864,11 @@ void GpuWorkQueue::Pump() noexcept
             self.DeliverFailure(slot, E_ABORT);
             continue;
         }
+#if defined(ENABLE_TESTS)
         const HRESULT removed = slot.mapDeferred && FAILED(self.testRemovedFailure) ? self.testRemovedFailure : self.device->GetDeviceRemovedReason();
+#else
+        const HRESULT removed = self.device->GetDeviceRemovedReason();
+#endif
         if (FAILED(removed))
         {
             --self.inFlight;
@@ -850,9 +876,12 @@ void GpuWorkQueue::Pump() noexcept
             continue;
         }
         D3D11_MAPPED_SUBRESOURCE mapped{};
+#if defined(ENABLE_TESTS)
         if (self.testMapAttempts != (std::numeric_limits<unsigned int>::max)())
             ++self.testMapAttempts;
+#endif
         ++self.statistics.maps;
+#if defined(ENABLE_TESTS)
         HRESULT result = DXGI_ERROR_WAS_STILL_DRAWING;
         if (self.testBusyMaps != 0 && self.testSkipSuccessfulMaps == 0)
             --self.testBusyMaps;
@@ -862,17 +891,25 @@ void GpuWorkQueue::Pump() noexcept
             if (SUCCEEDED(result) && self.testSkipSuccessfulMaps != 0)
                 --self.testSkipSuccessfulMaps;
         }
+#else
+        HRESULT result = slot.context->Map(Impl::StagingResource(slot), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+#endif
         if (result == DXGI_ERROR_WAS_STILL_DRAWING && ! slot.mapDeferred && self.dxgiDevice2)
         {
             // Retain the original copy and in-flight charge through one new driver event. There is no recopy,
             // timer or polling loop; a second busy Map fails the operation.
-            slot.mapDeferred      = true;
+            slot.mapDeferred = true;
+#if defined(ENABLE_TESTS)
             const HRESULT rearmed = FAILED(self.testRearmFailure)               ? self.testRearmFailure
                                     : self.scheduler->RearmEventWait(slot.wait) ? S_OK
                                                                                 : HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
             const HRESULT barrier = FAILED(rearmed)                   ? rearmed
                                     : FAILED(self.testEnqueueFailure) ? self.testEnqueueFailure
                                                                       : self.dxgiDevice2->EnqueueSetEvent(slot.event.get());
+#else
+            const HRESULT rearmed = self.scheduler->RearmEventWait(slot.wait) ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+            const HRESULT barrier = FAILED(rearmed) ? rearmed : self.dxgiDevice2->EnqueueSetEvent(slot.event.get());
+#endif
             if (SUCCEEDED(barrier))
             {
                 ++self.statistics.readinessBarriers;
@@ -970,6 +1007,7 @@ GpuCapabilities::CompletionRoute GpuWorkQueue::CompletionRoute() const noexcept
     return _impl ? _impl->route : GpuCapabilities::CompletionRoute::None;
 }
 
+#if defined(ENABLE_TESTS)
 void GpuWorkQueue::SetMapBusyForTest(unsigned int attempts, unsigned int afterSuccessfulMaps) noexcept
 {
     if (_impl)
@@ -1007,12 +1045,14 @@ void GpuWorkQueue::SetMapRecoveryFailuresForTest(HRESULT rearm, HRESULT enqueue,
         _impl->testRemovedFailure = removed;
     }
 }
+#endif
 
 GpuReadbackStatistics GpuWorkQueue::Statistics() const noexcept
 {
     return _impl ? _impl->statistics : GpuReadbackStatistics{};
 }
 
+#if defined(ENABLE_TESTS)
 void GpuWorkQueue::SetRetirementCompletionRefusalsForTest(HRESULT error, unsigned int attempts, JobTicket target) noexcept
 {
     if (! _impl)
@@ -1032,3 +1072,4 @@ void GpuWorkQueue::SetCopyCompletionRefusalsForTest(HRESULT error, unsigned int 
         _impl->testCopySignalRefusals = FAILED(error) ? attempts : 0;
     }
 }
+#endif

@@ -252,6 +252,7 @@ bool RecordedDisplayGraph::IsPublishedOnOwner(ID3D11Device* device, ID3D11Device
     return IsPublishedOwner() && device == _device.get() && context == _original.get();
 }
 
+#if defined(ENABLE_TESTS)
 CanvasRenderer* RecordedDisplayGraph::CompositionForTestOwner() noexcept
 {
     return IsPublishedOwner() ? &_composition : nullptr;
@@ -271,3 +272,4 @@ bool RecordedDisplayGraph::InheritedStrokeForTestOwner() const noexcept
 {
     return IsPublishedOwner() && _inheritedStroke;
 }
+#endif

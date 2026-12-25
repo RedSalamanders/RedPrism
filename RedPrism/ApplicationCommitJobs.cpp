@@ -2,10 +2,14 @@
 
 #include "ChromeHost.h"
 #include "ColorEditHistory.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ColorWorkTestGate.h"
+#endif
 #include "resource.h"
 
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -31,14 +35,17 @@ struct ColorCommitPayload final : DeferredReleaseNode
     std::optional<CanvasDocument> source;
     DocumentHistory::StateView history;
     std::optional<PreparedColorEdit> publication;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ColorWorkTestGate> gate;
-    DWORD ownerThread        = 0;
+    DWORD ownerThread = 0;
+#endif
     std::uint64_t generation = 0;
     ColorCommitPayload()
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<ColorCommitPayload> owned(static_cast<ColorCommitPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~ColorCommitPayload()
     {
         if (gate)
@@ -47,6 +54,7 @@ struct ColorCommitPayload final : DeferredReleaseNode
             gate->payloadRetired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -79,9 +87,12 @@ public:
           _stamp(stamp),
           _opening(opening),
           _sequence(sequence),
-          _retirementBytes(retirementBytes),
+          _retirementBytes(retirementBytes)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._colorWorkTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -90,6 +101,7 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
             return {}; // reach admitted owner capture through this same suspended/resumed record
+#if defined(ENABLE_TESTS)
         if (const auto gate = PassColorWorkTestGate(_gate, ColorWorkTestKind::Commit, context); gate.status != JobStatus::Finished)
         {
             return gate;
@@ -98,9 +110,11 @@ public:
         {
             throw std::bad_alloc{}; // harness-only: reaches the actual scheduler runner's translation boundary
         }
+#endif
         _payload->result = RunColorEditJob(_payload->input.value(), context.executor, context.cancellation);
         if (_payload->result.status == ColorEditJobStatus::Ready)
         {
+#if defined(ENABLE_TESTS)
             const DocumentHistory::PrepareObserver observer{[](void* context, DocumentHistory::PrepareStage stage)
             {
                 auto* gate = static_cast<ColorWorkTestGate*>(context);
@@ -111,21 +125,28 @@ public:
                 }
             },
                                                             _gate.get()};
+#endif
             _payload->publication = PrepareColorEditPublication(_payload->source,
                                                                 _payload->input->edit.layerID,
                                                                 _payload->generation,
                                                                 std::move(_payload->history),
                                                                 _payload->result,
                                                                 context.cancellation,
+#if defined(ENABLE_TESTS)
                                                                 _gate ? observer : DocumentHistory::PrepareObserver{});
+#else
+                                                                DocumentHistory::PrepareObserver{});
+#endif
             if (! _payload->publication)
                 _payload->result.status = context.cancellation.IsCancelled() ? ColorEditJobStatus::Cancelled : ColorEditJobStatus::Failed;
         }
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->kind == ColorWorkTestKind::Commit)
         {
             _gate->unchangedCommit.store(_payload->result.status == ColorEditJobStatus::Unchanged);
             (void)SetEvent(_gate->computed.get());
         }
+#endif
         return {};
     }
     bool DeferCompletion(JobResult result, JobTicket ticket) noexcept override
@@ -137,17 +158,21 @@ public:
             return false;
         try
         {
-            auto owned         = std::make_unique<ColorCommitPayload>();
-            owned->bytes       = (std::max)(_retirementBytes, kDeferredReleaseThreshold);
+            auto owned   = std::make_unique<ColorCommitPayload>();
+            owned->bytes = (std::max)(_retirementBytes, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             owned->gate        = _gate;
             owned->ownerThread = _ownerThread;
+#endif
             _payload.reset(owned.release());
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captureReservationHeld.store(_gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes);
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->input = _owner._session.PrepareColorEditCommit();
             if (! _payload->input)
             {
@@ -184,8 +209,10 @@ private:
     const std::uint64_t _sequence;
     const std::uint64_t _retirementBytes;
     ColorEditJobResult _failure; // bounded preallocated failure header; no source snapshot before admission
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ColorWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::int32_t _captureError = 0;
     std::unique_ptr<ColorCommitPayload, RetireColorCommitPayload> _payload;
 };
@@ -261,8 +288,10 @@ Application::HostOutcome Application::StartColorCommit(std::uint64_t ordinal) no
         if (valid)
         {
             const auto serial = _session.DocumentSerial();
+#if defined(ENABLE_TESTS)
             if (_colorWorkTestGate)
                 _colorWorkTestGate->reservationBytes = memory;
+#endif
             std::unique_ptr<Job> job =
                 std::make_unique<ColorCommitJob>(*this, _colorCommitStamp.value(), edit->openingSequence, _session.ColorEditSequence(), retirement);
             JobTicket ticket;

@@ -67,8 +67,10 @@ public:
     // Stop/join event producers before JobScheduler::Close. Drop receivers only after workers close.
     void StopNotifications() noexcept;
     void CloseAfterWorkers() noexcept;
+#if defined(ENABLE_TESTS)
     // Event-driven correctness control; signals the actual wait, never fakes its callback acknowledgement.
     [[nodiscard]] bool SignalDeadlineForTest(JobTicket ticket) noexcept;
+#endif
 
 private:
     struct Impl;

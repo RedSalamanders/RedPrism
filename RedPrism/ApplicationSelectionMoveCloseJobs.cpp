@@ -1,6 +1,8 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.SelectionMoveCloseTestGate.h"
+#endif
 #include "SelectionMoveWork.h"
 #include "SharedPublicationMemory.h"
 #include "resource.h"
@@ -24,14 +26,17 @@ struct SelectionMoveClosePayload final : DeferredReleaseNode
     std::shared_ptr<SharedPublicationMemory> geometryMemory; // outlives every contained geometry owner
     std::optional<SelectionMoveClosureInput> input;
     std::optional<PreparedSelectionMoveClosure> publication;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<SelectionMoveCloseTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     SelectionMoveClosePayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept
         { const std::unique_ptr<SelectionMoveClosePayload> owned(static_cast<SelectionMoveClosePayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~SelectionMoveClosePayload()
     {
         if (gate)
@@ -40,6 +45,7 @@ struct SelectionMoveClosePayload final : DeferredReleaseNode
             gate->retired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -80,9 +86,12 @@ public:
           _generation(owner._session.Generation()),
           _active(owner._session.ActiveLayerID()),
           _crop(owner._session.CropFrame()),
-          _maskSelected(owner._session.IsMaskSelected()),
+          _maskSelected(owner._session.IsMaskSelected())
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._selectionMoveCloseTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -96,18 +105,21 @@ public:
                 auto payload            = std::make_unique<SelectionMoveClosePayload>();
                 payload->bytes          = (std::max)(_retirement, kDeferredReleaseThreshold);
                 payload->geometryMemory = SharedPublicationMemory::CreateForWork(_declaredMemory);
-                payload->gate           = _gate;
-                payload->ownerThread    = _ownerThread;
+#if defined(ENABLE_TESTS)
+                payload->gate        = _gate;
+                payload->ownerThread = _ownerThread;
                 if (_gate)
                 {
                     _gate->geometryMemory = payload->geometryMemory;
                     _gate->payloadAllocatedOffOwner.store(GetCurrentThreadId() != _ownerThread);
                 }
+#endif
                 _payload.reset(payload.release());
             }
             return {}; // full admission and selected worker allocation precede owner capture
         }
         DocumentHistory::PrepareObserver observer;
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->throwHistoryStage)
             observer = {[](void* opaque, DocumentHistory::PrepareStage stage)
             {
@@ -119,6 +131,7 @@ public:
                 }
             },
                         _gate.get()};
+#endif
         if (! _payload->input)
             return {JobStatus::Failed, E_UNEXPECTED};
         _payload->publication = DocumentSession::PrepareSelectionMoveClosurePublication(
@@ -127,6 +140,7 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload->publication)
             return {JobStatus::Failed, E_FAIL};
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->hold)
         {
             _gate->visits.fetch_add(1);
@@ -138,6 +152,7 @@ public:
                 return {JobStatus::Cancelled};
             return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         }
+#endif
         return {};
     }
     bool DeferRetirement(JobResult, JobTicket ticket) noexcept override
@@ -159,24 +174,30 @@ public:
             if (! _payload)
             {
                 _payload.reset(std::make_unique<SelectionMoveClosePayload>().release());
-                _payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+                _payload->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
                 _payload->gate        = _gate;
                 _payload->ownerThread = _ownerThread;
+#endif
             }
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->reservationHeld.store(_gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes);
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->input = _owner._session.PrepareSelectionMoveClosureInput(_cancel, _opening);
             if (! _payload->input)
             {
                 _captureError = E_ABORT;
                 return false;
             }
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->captures.fetch_add(1);
+#endif
             _captured = true;
             if (_owner._jobs.Resume(ticket))
                 return true;
@@ -265,8 +286,10 @@ private:
     const std::optional<Guid> _active;
     const std::optional<CropRect> _crop;
     const bool _maskSelected;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<SelectionMoveCloseTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<SelectionMoveClosePayload, RetireSelectionMoveClosePayload> _payload;
     std::int32_t _captureError = 0;
     JobTicket _ticket;
@@ -302,8 +325,10 @@ HRESULT Application::StartSelectionMoveClose(std::uint64_t opening, bool cancel)
             retirement += memory * 2;
             try
             {
+#if defined(ENABLE_TESTS)
                 if (_selectionMoveCloseTestGate)
                     _selectionMoveCloseTestGate->reservationBytes = memory;
+#endif
                 std::unique_ptr<Job> job =
                     std::make_unique<SelectionMoveCloseJob>(*this, _selectionMoveCloseStamp.value(), opening, cancel, retirement, memory, scalar);
                 JobTicket ticket;

@@ -44,7 +44,9 @@ public:
     [[nodiscard]] Vec2 Anchor() const noexcept;
     [[nodiscard]] std::uint64_t PointCount() const noexcept;
     [[nodiscard]] std::uint64_t DeclaredOutputBytes() const noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] std::weak_ptr<const void> WeakStorageForTest() const noexcept;
+#endif
 
 private:
     struct Storage;

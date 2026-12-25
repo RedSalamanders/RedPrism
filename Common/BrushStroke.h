@@ -343,11 +343,13 @@ public:
     // unpublishable; no partially healed snapshot can escape. Allocations propagate to the job runner.
     [[nodiscard]] bool HealForFinish(std::uint32_t seed);
 
+#if defined(ENABLE_TESTS)
     // Owner-only harness observation; the engine remains borrowed.
     [[nodiscard]] bool HasCoverageEngineForTest() const noexcept
     {
         return _engine != nullptr;
     }
+#endif
     BrushStroke(const BrushStroke&)            = delete;
     BrushStroke& operator=(const BrushStroke&) = delete;
 

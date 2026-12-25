@@ -2,7 +2,9 @@
 
 #include "ChromeHost.h"
 #include "DeferredRelease.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.FileWorkTestGate.h"
+#endif
 #include "resource.h"
 
 #include <algorithm>
@@ -69,9 +71,12 @@ public:
           _serial(serial),
           _memory(memory),
           _event(event),
-          _source(owner._pathReadSource),
+          _source(owner._pathReadSource)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._fileWorkTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
 
@@ -86,6 +91,7 @@ public:
         {
             case Phase::Allocate:
             {
+#if defined(ENABLE_TESTS)
                 if (_gate && ! _gate->afterPreparation)
                 {
                     const auto gated = PassGate(context);
@@ -94,6 +100,7 @@ public:
                 }
                 if (_gate && _gate->throwAllocationFailure)
                     throw std::bad_alloc{};
+#endif
                 auto payload = std::make_unique<Payload>(_memory, _event, _source);
                 _payload.reset(payload.release()); // original worker allocates all private scratch
                 _result.classifications.fill(PathClassification::Image);
@@ -327,10 +334,13 @@ private:
         _result.status = PathClassificationStatus::Ok;
         _result.count  = _payload->paths.size();
         _phase         = Phase::BatchComplete;
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->afterPreparation)
             return PassGate(context);
+#endif
         return {};
     }
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         _gate->visits.fetch_add(1);
@@ -342,12 +352,15 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     Application& _owner;
     const std::uint64_t _ordinal, _serial, _memory;
     void* const _event;
     const PathClassificationReadSource _source;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<FileWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<Payload, PayloadDelete> _payload;
     CancelToken _cancellation;
     JobTicket _ticket;

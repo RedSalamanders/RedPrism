@@ -3,9 +3,11 @@
 #include "ChromeHost.h"
 #include "DeferredRelease.h"
 #include "GpuCapabilities.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ApplicationProcessingTestProbe.h"
 #include "Runtime.Tests.ApplicationShutdownTestProbe.h"
 #include "Runtime.Tests.UtilityWorkTestGate.h"
+#endif
 #include "resource.h"
 
 #include <algorithm>

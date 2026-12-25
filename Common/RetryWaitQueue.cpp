@@ -271,6 +271,7 @@ void RetryWaitQueue::CloseAfterWorkers() noexcept
     _impl.reset();
 }
 
+#if defined(ENABLE_TESTS)
 bool RetryWaitQueue::SignalDeadlineForTest(JobTicket ticket) noexcept
 {
     if (! _impl || _impl->stopped)
@@ -281,3 +282,4 @@ bool RetryWaitQueue::SignalDeadlineForTest(JobTicket ticket) noexcept
             return SetEvent(slot.event.get()) != FALSE;
     return false;
 }
+#endif

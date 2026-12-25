@@ -460,6 +460,7 @@ public:
     // Actual initialized pool size for diagnostics; zero before initialization or after Close. Owner thread.
     [[nodiscard]] unsigned int WorkerCount() const noexcept;
     [[nodiscard]] bool HasUiWork() const noexcept;
+#if defined(ENABLE_TESTS)
     struct UiReadiness final
     {
         std::uint32_t completions = 0;
@@ -471,6 +472,7 @@ public:
     };
     // Owner-only diagnostic snapshot. It consumes no readiness and never pumps or waits.
     [[nodiscard]] UiReadiness UiReadinessForTest() const noexcept;
+#endif
     [[nodiscard]] bool InUiCallback() const noexcept;
     // Owner only. Exact successful joined job acknowledgement, during DeferRetirement/DeferCompletion.
     // Progress, final Completed, UI actions, another ticket and Close confer no source-capture authority.

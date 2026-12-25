@@ -103,10 +103,12 @@ KernelSelection InitializeKernels(KernelIsa requested) noexcept
     return result;
 }
 
+#if defined(ENABLE_TESTS)
 KernelSelection SetIsaForTest(KernelIsa requested) noexcept
 {
     return InitializeKernels(requested);
 }
+#endif
 
 const KernelTable& ActiveKernels() noexcept
 {

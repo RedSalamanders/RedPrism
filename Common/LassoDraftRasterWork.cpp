@@ -303,7 +303,9 @@ std::uint64_t PreparedLassoDraftRaster::DeclaredOutputBytes() const noexcept
 {
     return _storage ? _storage->outputBytes : 0;
 }
+#if defined(ENABLE_TESTS)
 std::weak_ptr<const void> PreparedLassoDraftRaster::WeakStorageForTest() const noexcept
 {
     return _storage;
 }
+#endif

@@ -1,7 +1,9 @@
 #include "Application.h"
 #include <cstddef>
 
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include "Adjust.h"
 #include "AdjustControls.h"

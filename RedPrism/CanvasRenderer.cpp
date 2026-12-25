@@ -232,6 +232,7 @@ void CanvasRenderer::ReleaseDeviceResources() noexcept
     _recordingCommands = nullptr;
 }
 
+#if defined(ENABLE_TESTS)
 void CanvasRenderer::SetTextureLimitForTest(int limit) noexcept
 {
     _textureLimit = std::clamp(limit, 1, static_cast<int>(D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION));
@@ -239,6 +240,7 @@ void CanvasRenderer::SetTextureLimitForTest(int limit) noexcept
     ReleaseDocumentSurfaces();
     ReleaseUtilitySurfaces();
 }
+#endif
 
 bool CanvasRenderer::AcquireUtility() noexcept
 {

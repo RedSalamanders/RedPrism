@@ -80,7 +80,11 @@ public:
     GpuUploadQueue(const GpuUploadQueue&)            = delete;
     GpuUploadQueue& operator=(const GpuUploadQueue&) = delete;
     [[nodiscard]] HRESULT Initialize(JobScheduler& scheduler, OwnerWorkMultiplexer* routes = nullptr) noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] HRESULT Bind(ID3D11Device* device, ID3D11DeviceContext* context, bool forceEventForTest = false) noexcept;
+#else
+    [[nodiscard]] HRESULT Bind(ID3D11Device* device, ID3D11DeviceContext* context) noexcept;
+#endif
     // Optional explicit charge for the reusable staging pool, independent of any adopted destination. Required
     // by the worker creation route. Admit before the first pool allocation; replace only after old storage drains.
     // Refusal leaves ownership with the caller. Includes the fixed staging cap and opaque driver headroom.
@@ -125,6 +129,7 @@ public:
     [[nodiscard]] std::size_t LentCount() const noexcept;
     [[nodiscard]] std::uint64_t DeviceGeneration() const noexcept;
     [[nodiscard]] GpuCapabilities::CompletionRoute CompletionRoute() const noexcept;
+#if defined(ENABLE_TESTS)
     void SetMapBusyForTest(unsigned int attempts) noexcept;
     [[nodiscard]] unsigned int MapAttemptsForTest() const noexcept;
     // Owner-only one-shot fault injection at the named real operation. Skip counts matching attempts only;
@@ -132,13 +137,18 @@ public:
     // still performs a real Map and Unmap; its injected invalid pitch cannot escape into borrowed rows.
     void SetFailureForTest(GpuUploadFailurePoint point, HRESULT error = E_FAIL, unsigned int skip = 0) noexcept;
     [[nodiscard]] unsigned int FailureHitsForTest() const noexcept;
+#endif
 
 private:
+#if defined(ENABLE_TESTS)
     [[nodiscard]] bool FailAt(GpuUploadFailurePoint point, HRESULT& result) noexcept;
+#endif
     struct Impl;
     std::unique_ptr<Impl> _impl;
+#if defined(ENABLE_TESTS)
     GpuUploadFailurePoint _failurePoint = GpuUploadFailurePoint::None;
     HRESULT _failureResult              = E_FAIL;
     unsigned int _failureSkip           = 0;
     unsigned int _failureHits           = 0;
+#endif
 };

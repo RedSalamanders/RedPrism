@@ -347,9 +347,15 @@ HRESULT PickOutputForRequest(HWND owner,
                 if (answer != IDYES)
                     return kDialogCancelled;
             }
+#if defined(ENABLE_TESTS)
             return request.TrySelectOutput(guardFile ? std::wstring_view{target.path} : path.value(), budget, false, target.acceptedVersion, guardFile)
                        ? S_OK
                        : kInvalidDialogInput;
+#else
+            return request.TrySelectOutput(guardFile ? std::wstring_view{target.path} : path.value(), budget, target.acceptedVersion, guardFile)
+                       ? S_OK
+                       : kInvalidDialogInput;
+#endif
         }
     }
     catch (const std::bad_alloc&)

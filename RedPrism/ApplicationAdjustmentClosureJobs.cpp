@@ -1,9 +1,13 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include "AdjustmentClosureWork.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ColorWorkTestGate.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -28,14 +32,17 @@ struct AdjustmentClosurePayload final : DeferredReleaseNode
     std::optional<CanvasDocument> source;
     DocumentHistory::StateView history;
     std::optional<PreparedAdjustmentClosure> publication;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ColorWorkTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     AdjustmentClosurePayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept
         { const std::unique_ptr<AdjustmentClosurePayload> owned(static_cast<AdjustmentClosurePayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~AdjustmentClosurePayload()
     {
         if (gate)
@@ -44,6 +51,7 @@ struct AdjustmentClosurePayload final : DeferredReleaseNode
             gate->payloadRetired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -76,9 +84,12 @@ public:
           _opening(owner._session.PendingColorEdit()->openingSequence),
           _sequence(owner._session.ColorEditSequence()),
           _generation(owner._session.Generation()),
-          _layer(owner._session.AdjustmentEditingID().value()),
+          _layer(owner._session.AdjustmentEditingID().value())
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._colorWorkTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -87,6 +98,7 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
             return {}; // this admitted record reaches owner capture before any document/settings copy
+#if defined(ENABLE_TESTS)
         if (const auto gate = PassColorWorkTestGate(_gate, ColorWorkTestKind::Commit, context); gate.status != JobStatus::Finished)
             return gate;
         if (_gate && _gate->kind == ColorWorkTestKind::Commit && _gate->throwAllocationFailure)
@@ -101,13 +113,18 @@ public:
             }
         },
                                                         _gate.get()};
+#endif
         _payload->publication = DocumentSession::PrepareAdjustmentClosurePublication(std::move(_payload->input.value()),
                                                                                      _payload->source,
                                                                                      std::move(_payload->history),
                                                                                      context.cancellation,
+#if defined(ENABLE_TESTS)
                                                                                      _gate ? observer : DocumentHistory::PrepareObserver{});
         if (_gate && _gate->kind == ColorWorkTestKind::Commit)
             (void)SetEvent(_gate->computed.get());
+#else
+                                                                                     DocumentHistory::PrepareObserver{});
+#endif
         return _payload->publication                ? JobResult{}
                : context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled}
                                                     : JobResult{JobStatus::Failed, E_FAIL};
@@ -118,17 +135,21 @@ public:
             return false;
         try
         {
-            auto owned         = std::make_unique<AdjustmentClosurePayload>();
-            owned->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            auto owned   = std::make_unique<AdjustmentClosurePayload>();
+            owned->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             owned->gate        = _gate;
             owned->ownerThread = _ownerThread;
+#endif
             _payload.reset(owned.release());
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captureReservationHeld.store(_gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes);
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->input = _owner._session.PrepareAdjustmentClosureInput(_commit);
             if (! _payload->input)
             {
@@ -168,8 +189,10 @@ private:
     const bool _commit;
     const std::uint64_t _retirement, _opening, _sequence, _generation;
     const Guid _layer;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ColorWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::int32_t _captureError = 0;
     std::unique_ptr<AdjustmentClosurePayload, RetireAdjustmentClosure> _payload;
 };
@@ -208,8 +231,10 @@ Application::HostOutcome Application::StartAdjustmentClosure(std::uint64_t ordin
         valid = valid && add(retirement, 2, memory);
         if (valid)
         {
+#if defined(ENABLE_TESTS)
             if (_colorWorkTestGate)
                 _colorWorkTestGate->reservationBytes = memory;
+#endif
             std::unique_ptr<Job> job = std::make_unique<AdjustmentClosureJob>(*this, _colorCommitStamp.value(), commit, retirement);
             JobTicket ticket;
             status = _jobs.Submit(job, {JobClass::Commit, _session.DocumentSerial(), memory}, ticket);

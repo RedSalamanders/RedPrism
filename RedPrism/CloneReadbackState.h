@@ -8,7 +8,9 @@
 
 #include <memory>
 
+#if defined(ENABLE_TESTS)
 struct CloneReadbackTestGate;
+#endif
 // The original source admission stays charged through the live clone stroke and final worker retirement.
 // Declare the lease first so the document/pixel owners die before its acknowledgement releases the charge.
 #pragma warning(push)
@@ -27,8 +29,10 @@ struct CloneReadbackState final : DeferredReleaseNode
     LayerTransform sourceTransform{};
     Raster composite;
     std::uint64_t opening = 0;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<CloneReadbackTestGate> gate;
     std::uint32_t ownerThread = 0;
+#endif
 
     CloneReadbackState() noexcept
     {

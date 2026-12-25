@@ -153,6 +153,7 @@ std::size_t GpuResidencyBudget::ActiveOwner() const noexcept
 {
     return IsOwner() ? _active : 0;
 }
+#if defined(ENABLE_TESTS)
 bool GpuResidencyBudget::ExhaustTicketsForTest() noexcept
 {
     if (! IsOwner() || _active)
@@ -160,3 +161,4 @@ bool GpuResidencyBudget::ExhaustTicketsForTest() noexcept
     _nextTicket = (std::numeric_limits<std::uint64_t>::max)();
     return true;
 }
+#endif

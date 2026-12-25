@@ -75,7 +75,9 @@ public:
     [[nodiscard]] const SelectionLoops& Source() const noexcept;
     [[nodiscard]] std::span<const std::uint8_t> Plane(std::size_t index) const noexcept;
     [[nodiscard]] std::uint64_t DeclaredOutputBytes() const noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] std::weak_ptr<const void> WeakStorageForTest() const noexcept;
+#endif
 
 private:
     struct Storage;

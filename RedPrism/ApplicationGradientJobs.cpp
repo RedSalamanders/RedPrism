@@ -3,7 +3,9 @@
 #include "BrushStroke.h"
 #include "ChromeHost.h"
 #include "PreparedRasterPreview.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.GradientWorkTestGate.h"
+#endif
 #include "SharedPublicationMemory.h"
 #include "resource.h"
 
@@ -33,8 +35,10 @@ struct GradientPayload final : DeferredReleaseNode
     DocumentHistory::StateView historyState;
     std::optional<PreparedRasterEdit> publication;
     RasterEditPreviewResult preview;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<GradientWorkTestGate> gate;
-    DWORD ownerThread              = 0;
+    DWORD ownerThread = 0;
+#endif
     std::uint64_t preparationBytes = 0;
     std::uint64_t retirementBytes  = 0;
     GradientPayload() noexcept
@@ -42,6 +46,7 @@ struct GradientPayload final : DeferredReleaseNode
         bytes   = kDeferredReleaseThreshold; // capture/preparation OOM still retires a potentially large graph
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<GradientPayload> owned(static_cast<GradientPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~GradientPayload()
     {
         if (gate)
@@ -50,6 +55,7 @@ struct GradientPayload final : DeferredReleaseNode
             gate->payloadRetired.store(true);
         }
     }
+#endif
     void AccountRetainedGraph()
     {
         // The complete preparation peak bounds private stroke/output storage. Source owners are shared at
@@ -123,10 +129,12 @@ public:
           _retirementBytes(retirementBytes),
           _preview(preview),
           _commit(commit),
+#if defined(ENABLE_TESTS)
           _gate(owner._gradientWorkTestGate && owner._gradientWorkTestGate->kind == (commit ? GradientWorkTestKind::Commit : GradientWorkTestKind::Preview)
                     ? owner._gradientWorkTestGate
                     : nullptr),
           _ownerThread(GetCurrentThreadId()),
+#endif
           _prepareDisplay(prepareDisplay),
           _ownerIdentity(std::this_thread::get_id())
     {
@@ -137,6 +145,7 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
             return {}; // owner capture follows complete admission, then resumes this same scheduler record
+#if defined(ENABLE_TESTS)
         if (_gate && ! _gate->afterPreparation)
         {
             const auto result = PassGate(context);
@@ -145,6 +154,7 @@ public:
         }
         if (_gate && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         if (_payload->workerTargetCapture)
         {
             if (! _payload->source || ! _payload->token)
@@ -157,6 +167,7 @@ public:
             _payload->token->target =
                 TargetIdentity{layer->id, layer->asset ? layer->asset->image : Raster{}, layer->transform, layer->mask, layer->isGroup, layer->adjustment};
             _payload->workerTargetCapture = false;
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 const bool onOwner = GetCurrentThreadId() == _ownerThread;
@@ -165,6 +176,7 @@ public:
                 _gate->capturedImageNameUnits.store(layer->asset ? layer->asset->name.size() : 0);
                 _gate->capturedMaskNameUnits.store(layer->mask ? layer->mask->asset.name.size() : 0);
             }
+#endif
             if (! _commit)
                 _payload->source.reset(); // Complete root is charged; drop the extra owner on this worker.
         }
@@ -200,6 +212,7 @@ public:
             _payload->memory  = _payload->preview.memory;
         }
         _payload->AccountRetainedGraph();
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->status)
         {
             if (_commit)
@@ -213,6 +226,7 @@ public:
             if (result.status != JobStatus::Finished)
                 return result;
         }
+#endif
         return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{};
     }
     bool DeferCompletion(JobResult result, JobTicket ticket) noexcept override
@@ -221,12 +235,14 @@ public:
             return false;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captureReservationHeld = _gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes;
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             const auto* layer = _owner._session.ActiveLayer();
             if (! layer || layer->id != _request.target || _owner._session.IsMaskSelected() != _request.mask)
             {
@@ -235,9 +251,11 @@ public:
             }
             auto owned = std::make_unique<GradientPayload>();
             _payload.reset(owned.release());
-            _payload->preparedDisplay     = _prepareDisplay;
-            _payload->gate                = _gate;
-            _payload->ownerThread         = _ownerThread;
+            _payload->preparedDisplay = _prepareDisplay;
+#if defined(ENABLE_TESTS)
+            _payload->gate        = _gate;
+            _payload->ownerThread = _ownerThread;
+#endif
             _payload->preparationBytes    = _preparationBytes;
             _payload->retirementBytes     = _retirementBytes;
             _payload->bytes               = (std::max)(_retirementBytes, kDeferredReleaseThreshold);
@@ -249,15 +267,19 @@ public:
             if (_payload->workerTargetCapture)
             {
                 _payload->source = _owner._session.Document();
+#if defined(ENABLE_TESTS)
                 if (_gate)
                     _gate->rootOnlyCapturedOnOwner = GetCurrentThreadId() == _ownerThread;
+#endif
             }
             else
             {
                 // This legacy preview still lacks the complete document-source admission envelope.
                 input.layer = *layer;
+#if defined(ENABLE_TESTS)
                 if (_gate)
                     _gate->targetCapturesOnOwner.fetch_add(1);
+#endif
             }
             input.selection    = _owner._session.Selection();
             input.canvasWidth  = _owner._session.Document()->width;
@@ -397,6 +419,7 @@ private:
         return pending->sequence == _request.sequence && _owner._gradientCommitStamp == _commit && _owner._historyWork.IsCurrent(_commit.value()) &&
                _owner._activeHostRequest && _owner._activeHostRequest->ordinal == _commit->ordinal && _owner._activeHostRequest->documentSerial == _serial;
     }
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         _gate->visits.fetch_add(1);
@@ -408,6 +431,7 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     Application& _owner;
     const GradientRequest _request;
     const std::uint64_t _serial;
@@ -417,8 +441,10 @@ private:
     const std::uint64_t _retirementBytes;
     const std::optional<PreviewStamp> _preview;
     const std::optional<HistoryWorkStamp> _commit;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<GradientWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     const bool _prepareDisplay;
     const std::thread::id _ownerIdentity;
     JobTicket _original;
@@ -531,9 +557,11 @@ HRESULT Application::SubmitGradientJob(GradientRequest request, std::optional<Pr
     const auto retirement = commit ? held + memory * 2 : 0;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_gradientWorkTestGate && _gradientWorkTestGate->kind == (commit ? GradientWorkTestKind::Commit : GradientWorkTestKind::Preview) &&
             _gradientWorkTestGate->throwAdmissionFailure)
             throw std::bad_alloc{};
+#endif
         std::unique_ptr<Job> job = std::make_unique<GradientJob>(
             *this, request, _session.DocumentSerial(), _session.Generation(), limit, preparation, preview, commit, retirement, prepareDisplay);
         JobTicket ticket;
@@ -547,8 +575,10 @@ HRESULT Application::SubmitGradientJob(GradientRequest request, std::optional<Pr
                 _gradientCommitTicket = ticket;
             else
                 _gradientPreviewTicket = ticket;
+#if defined(ENABLE_TESTS)
             if (_gradientWorkTestGate && _gradientWorkTestGate->kind == (commit ? GradientWorkTestKind::Commit : GradientWorkTestKind::Preview))
                 _gradientWorkTestGate->reservationBytes = memory;
+#endif
         }
         return result;
     }

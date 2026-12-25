@@ -3,7 +3,9 @@
 #include "AccountedPublicationObject.h"
 
 #include "LayerMetadataWork.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.LayerMetadataTestGate.h"
+#endif
 #include "resource.h"
 
 #include <algorithm>
@@ -21,7 +23,7 @@ namespace
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)
-#pragma warning(disable : 4625 4626)
+#pragma warning(disable : 4625 4626 5027)
 struct MetadataPayload final : DeferredReleaseNode
 {
     // The node/control allocator also retains temporary through actual destruction. These fields keep
@@ -30,13 +32,16 @@ struct MetadataPayload final : DeferredReleaseNode
     std::shared_ptr<SharedPublicationMemory> output;
     std::optional<LayerMetadataInput> input;
     std::optional<PreparedLayerMetadata> publication;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<LayerMetadataTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     MetadataPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<MetadataPayload> owned(static_cast<MetadataPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~MetadataPayload()
     {
         if (gate)
@@ -45,6 +50,7 @@ struct MetadataPayload final : DeferredReleaseNode
             gate->retired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -82,9 +88,12 @@ public:
           _intent(intent),
           _opening(opening),
           _opacityContext(opacityContext),
-          _authority(owner._session.CaptureLayerMetadataAuthority(! IsLayerFlipMetadata(kind))),
+          _authority(owner._session.CaptureLayerMetadataAuthority(! IsLayerFlipMetadata(kind)))
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._layerMetadataTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -99,13 +108,16 @@ public:
             auto temporary = SharedPublicationMemory::CreateForWork();
             // Every selected new output allocation refuses before it can exceed this original envelope.
             // Useful work remains covered by the complete descriptor, including borrowed source overlap.
-            auto output          = SharedPublicationMemory::CreateForWork(_admission - fixed);
-            auto payload         = MakeAccountedPublicationObject<MetadataPayload>(temporary, (std::max)(_retirement, kDeferredReleaseThreshold), 0);
-            payload->temporary   = std::move(temporary);
-            payload->output      = std::move(output);
+            auto output        = SharedPublicationMemory::CreateForWork(_admission - fixed);
+            auto payload       = MakeAccountedPublicationObject<MetadataPayload>(temporary, (std::max)(_retirement, kDeferredReleaseThreshold), 0);
+            payload->temporary = std::move(temporary);
+            payload->output    = std::move(output);
+#if defined(ENABLE_TESTS)
             payload->gate        = _gate;
             payload->ownerThread = _ownerThread;
-            _payload             = std::move(payload);
+#endif
+            _payload = std::move(payload);
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->accountingOutput        = _payload->output;
@@ -113,6 +125,7 @@ public:
                 _gate->originalAccountingBound = false;
                 _gate->accountingObserved      = false;
             }
+#endif
             return {}; // Original admission covers this worker preparation before owner capture.
         }
         if (! _captureAttempted)
@@ -121,13 +134,16 @@ public:
             return {JobStatus::Failed, E_UNEXPECTED};
         if (_refreshResidency)
         {
+#if defined(ENABLE_TESTS)
             if (_gate && _gate->throwResidencyRefresh)
                 throw std::bad_alloc{};
+#endif
             const bool refreshed = _payload->publication && _payload->publication->RefreshHistoryResidency(context.cancellation);
             return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : refreshed ? JobResult{} : JobResult{JobStatus::Failed, E_FAIL};
         }
         DocumentHistory::PrepareObserver historyObserver;
         LayerMetadataPrepareObserver observer;
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->throwHistoryStage)
             historyObserver = {[](void* opaque, DocumentHistory::PrepareStage stage)
             {
@@ -150,6 +166,7 @@ public:
                 }
             },
                         _gate.get()};
+#endif
         auto publication = DocumentSession::PrepareLayerMetadataPublication(
             std::move(_payload->input.value()), context.cancellation, historyObserver, observer, _payload->output);
         if (context.cancellation.IsCancelled())
@@ -157,6 +174,7 @@ public:
         if (! publication)
             return {JobStatus::Failed, E_FAIL};
         _payload->publication.emplace(std::move(publication.value()));
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->lateResidencySource.HasStorage())
         {
             // Harness-only actual worker cache publication AFTER the private history sample, before owner apply.
@@ -176,6 +194,7 @@ public:
                 return {JobStatus::Cancelled};
             return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         }
+#endif
         return {};
     }
     bool DeferRetirement(JobResult, JobTicket original) noexcept override
@@ -207,6 +226,7 @@ public:
                 return false;
             }
             _refreshResidency = true;
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->residencyRefreshes.fetch_add(1);
@@ -218,18 +238,24 @@ public:
                     (void)_owner._jobs.Cancel(ticket); // harness-only: exact retained ticket, before resumed stage
                 return true;
             }
+#else
+            if (_owner._jobs.Resume(ticket))
+                return true;
+#endif
             _captureError = E_UNEXPECTED;
             return false;
         }
         try
         {
             _captureAttempted = true;
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->reservationHeld.store(_gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes);
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             auto input = _intent == OpacityMetadataIntent::Preview       ? _owner._session.PrepareLayerOpacityPreviewInput(_target, _opacity)
                          : _intent == OpacityMetadataIntent::TypedCommit ? _owner._session.PrepareTypedLayerOpacityInput(_target, _opening.value(), _opacity)
                          : IsLayerFlipMetadata(_kind) ? _owner._session.PrepareLayerMetadataInput(_kind, _target)
@@ -242,8 +268,10 @@ public:
                 return false;
             }
             _payload->input.emplace(std::move(input.value()));
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->captures.fetch_add(1);
+#endif
             if (_owner._jobs.Resume(ticket))
                 return true;
             _captureError = E_UNEXPECTED;
@@ -322,6 +350,7 @@ private:
                                    : _payload->temporary->BindForRetirement(_owner._jobs, original);
         if (result < 0)
             std::terminate(); // Preserve the original reservation through every actual graph/control lifetime.
+#if defined(ENABLE_TESTS)
         if (_gate)
         {
             _gate->accountingTicket        = original;
@@ -329,6 +358,7 @@ private:
             _gate->originalAccountingBound = _payload->temporary->BoundTo(_owner._jobs, original) && _payload->temporary->Bytes() == _admission - output &&
                                              (! output || (_payload->output->BoundTo(_owner._jobs, original) && _payload->output->Bytes() == output));
         }
+#endif
     }
     [[nodiscard]] bool Current() const noexcept
     {
@@ -354,8 +384,10 @@ private:
     const std::optional<double> _opening;
     const std::optional<OpacityMetadataContext> _opacityContext;
     const LayerMetadataAuthority _authority;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<LayerMetadataTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::shared_ptr<MetadataPayload> _payload;
     JobTicket _ticket;
     bool _captureAttempted = false;
@@ -365,6 +397,7 @@ private:
 };
 #pragma warning(pop)
 
+#if defined(ENABLE_TESTS)
 bool Application::MetadataAccountingSettledForTest() noexcept
 {
     // A completed job retires its temporary/input phase. Its live document/history/weak graph still
@@ -396,6 +429,7 @@ bool Application::MetadataAccountingSettledForTest() noexcept
     gate->accountingObserved = true;
     return _jobs.IsIdle();
 }
+#endif
 
 HRESULT Application::StartLayerMetadata(LayerMetadataKind kind,
                                         Guid target,
@@ -443,8 +477,10 @@ HRESULT Application::StartLayerMetadata(LayerMetadataKind kind,
             retirement += memory * 2;
             try
             {
+#if defined(ENABLE_TESTS)
                 if (_layerMetadataTestGate)
                     _layerMetadataTestGate->reservationBytes = memory;
+#endif
                 std::unique_ptr<Job> job = std::make_unique<LayerMetadataJob>(
                     *this, _layerMetadataStamp.value(), kind, target, name, opacity, blendMode, retirement, memory, intent, opening, opacityContext);
                 JobTicket ticket;

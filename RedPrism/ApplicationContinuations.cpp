@@ -1,13 +1,17 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include "ChromeHost.h"
 #include "FileDialogs.h"
 #include "ImageCodecs.h"
 #include "ProjectStore.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ColorWorkTestGate.h"
 #include "Runtime.Tests.ProjectSaveFixture.h"
+#endif
 #include "SelectionCommandWork.h"
 #include "UiBenchmark.h"
 #include "resource.h"
@@ -335,7 +339,11 @@ ContinuationReceipt Application::QueueHostInput(HostRequestInput input) noexcept
         DropDrag<OutlineDrag>();
     try
     {
+#if defined(ENABLE_TESTS)
         auto owned = HostRequest::TryCreate(input, _hostInputBudget, _hostAdmissionAllocationFailureForTest);
+#else
+        auto owned = HostRequest::TryCreate(input, _hostInputBudget);
+#endif
         if (! owned)
         {
             return ContinuationReceipt::Failure(HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA));

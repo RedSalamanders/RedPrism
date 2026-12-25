@@ -42,7 +42,9 @@ public:
                                                    GpuCommandStream& stream,
                                                    CancelToken cancellation,
                                                    const RecordedDisplayGraph* publishedSeed = nullptr) noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] bool InheritedStrokeForTestOwner() const noexcept;
+#endif
     // Parent calls only after the actual scheduler recording callback joined and every original batch is
     // acknowledged. This operation validates device identity, but establishes no join/completion by itself.
     [[nodiscard]] HRESULT PublishOwner(ID3D11DeviceContext* originalContext) noexcept;
@@ -63,6 +65,7 @@ public:
     [[nodiscard]] std::uint64_t SurfaceBytesOwner() const noexcept;
     [[nodiscard]] bool IsPublishedOwner() const noexcept;
     [[nodiscard]] bool IsPublishedOnOwner(ID3D11Device* device, ID3D11DeviceContext* context) const noexcept;
+#if defined(ENABLE_TESTS)
     // Diagnostics only after Publish; production consumers get a separately admitted committed utility graph.
     [[nodiscard]] CanvasRenderer* CompositionForTestOwner() noexcept;
     [[nodiscard]] ID3D11Device* DeviceForTestOwner() const noexcept;
@@ -71,6 +74,7 @@ public:
     {
         return _phase == Phase::Empty;
     }
+#endif
 
 private:
     enum class Phase

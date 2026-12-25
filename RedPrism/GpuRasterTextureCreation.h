@@ -53,7 +53,9 @@ public:
     [[nodiscard]] bool PrepareMipSlicesOwner() noexcept;
     [[nodiscard]] GpuMipSlice MipSliceOwner(unsigned int slice) const noexcept;
     [[nodiscard]] unsigned int MipSliceCountOwner() const noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] bool SetMipViewFailureForTest(unsigned int slice, HRESULT error = E_FAIL) noexcept;
+#endif
     // Drops at most one texture/view/device set. Returns false while creation is still running. Caller has
     // already acknowledged any upload/context use or transferred independent COM owners before retirement.
     [[nodiscard]] bool ReleaseOwner() noexcept;
@@ -71,9 +73,11 @@ public:
     }
     [[nodiscard]] unsigned int ResourceCallsOwner() const noexcept;
     [[nodiscard]] HRESULT ResultOwner() const noexcept;
+#if defined(ENABLE_TESTS)
     // Owner-only restrictions/faults before Run. They can refuse a supported route, never fabricate support.
     [[nodiscard]] bool RestrictConcurrencyForTest() noexcept;
     [[nodiscard]] bool SetFailureForTest(GpuRasterCreationFailure point, HRESULT error = E_FAIL) noexcept;
+#endif
 
 private:
     enum class State : std::uint8_t
@@ -100,16 +104,20 @@ private:
     wil::com_ptr_nothrow<ID3D11RasterizerState> _mipRasterizer;
     wil::com_ptr_nothrow<ID3D11DepthStencilState> _mipDepth;
     std::atomic<State> _state{State::Empty};
-    std::uint64_t _generation         = 0;
-    std::uint32_t _ownerThread        = 0;
-    HRESULT _threadingResult          = E_PENDING;
-    HRESULT _result                   = E_PENDING;
+    std::uint64_t _generation  = 0;
+    std::uint32_t _ownerThread = 0;
+    HRESULT _threadingResult   = E_PENDING;
+    HRESULT _result            = E_PENDING;
+#if defined(ENABLE_TESTS)
     HRESULT _failureResult            = E_FAIL;
     GpuRasterCreationFailure _failure = GpuRasterCreationFailure::None;
-    unsigned int _resourceCalls       = 0;
-    unsigned int _mipCount            = 0;
-    unsigned int _mipFailureSlice     = kMipSliceCapacity;
-    HRESULT _mipFailureResult         = E_FAIL;
-    bool _prepareMipSlices            = false;
-    bool _concurrentCreates           = false;
+#endif
+    unsigned int _resourceCalls = 0;
+    unsigned int _mipCount      = 0;
+#if defined(ENABLE_TESTS)
+    unsigned int _mipFailureSlice = kMipSliceCapacity;
+    HRESULT _mipFailureResult     = E_FAIL;
+#endif
+    bool _prepareMipSlices  = false;
+    bool _concurrentCreates = false;
 };

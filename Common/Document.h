@@ -199,10 +199,12 @@ public:
     // Caller precreates lifetime under its complete admission. The immutable storage and its weak control
     // block retain it through actual worker destruction; no pixel copy, mutation or new memory admission.
     [[nodiscard]] static Raster Adopt(int width, int height, RasterFormat format, PixelBuffer&& pixels, const std::shared_ptr<const void>& lifetime);
+#if defined(ENABLE_TESTS)
     [[nodiscard]] std::weak_ptr<const void> WeakStorageForTest() const noexcept
     {
         return _storage;
     }
+#endif
     [[nodiscard]] static Raster MakeThumbnail(const Raster& source, int maxSide = 96);
     // A sparse raster: `base` (contiguous; may be empty) with its top-left at (baseX, baseY) of the new grid, under
     // `tiles` (clipped to the grid, later tiles over earlier ones). Pixels no base or tile reaches read `fill`.
@@ -802,10 +804,12 @@ public:
                                                                     void (*checkpoint)(void*, std::uint64_t) noexcept = nullptr,
                                                                     void* context                                     = nullptr);
     [[nodiscard]] static std::uint64_t WorkOwnershipAllowance(std::uint64_t loopCount) noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] std::weak_ptr<const void> WeakStorageForTest() const noexcept
     {
         return _loops;
     }
+#endif
 
     SelectionLoops(std::initializer_list<SelectionLoop> loops) : SelectionLoops(std::vector<SelectionLoop>(loops))
     {
@@ -2493,6 +2497,7 @@ public:
     // UI-thread apply check. The caller supplies its current sequence and separately checks cancellation and
     // whether a preview's edit remains open. A token is valid only in the session that captured it.
     [[nodiscard]] bool CanApplyJobResult(const JobToken& token, std::uint64_t latestSequence) const noexcept;
+#if defined(ENABLE_TESTS)
     // Fixture construction only (DocumentTests and the application harness). Never retain the callback's
     // reference. Production mutations use the validated edit APIs. Invalidate first even if the fixture throws.
     template <typename Edit> void EditForTest(Edit&& edit)
@@ -2503,6 +2508,7 @@ public:
             std::invoke(std::forward<Edit>(edit), _document.value());
         }
     }
+#endif
     [[nodiscard]] const std::optional<Guid>& ActiveLayerID() const noexcept
     {
         return _activeLayerID;
@@ -2688,7 +2694,9 @@ public:
     [[nodiscard]] bool MoveBoundedLassoCursor(std::optional<Vec2> point) noexcept;
     [[nodiscard]] bool DragBoundedMarquee(Vec2 point, bool square, bool fromCenter) noexcept;
     [[nodiscard]] bool RemoveLastBoundedLassoPoint() noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] bool SetLassoOpeningCountersForTest(std::uint64_t opening, std::uint64_t intent) noexcept;
+#endif
     void BeginMarquee(Vec2 point, SelectionMode mode);
     void BeginLasso(Vec2 point, SelectionMode mode);
     // Marquee drag snapped to whole pixels: `square` evens the sides, `fromCenter` grows around the anchor.
@@ -3009,11 +3017,13 @@ public:
     {
         return _warp.get();
     }
+#if defined(ENABLE_TESTS)
     // Owner-only harness observation; the weak handle retains no draft or borrowed graphics owner.
     [[nodiscard]] std::weak_ptr<WarpStroke> WeakPendingWarpForTest() const noexcept
     {
         return _warp;
     }
+#endif
     [[nodiscard]] WarpStroke* MutableWarp() noexcept
     {
         return _warp.get();
@@ -3412,11 +3422,13 @@ public:
     {
         return _brush ? std::optional(_brushOpening) : (_brushUpdatingOpening ? _brushUpdatingOpening : _brushFinishingOpening);
     }
+#if defined(ENABLE_TESTS)
     // Owner-only harness observation; the weak handle retains no draft or borrowed graphics owner.
     [[nodiscard]] std::weak_ptr<BrushStroke> WeakPendingBrushForTest() const noexcept
     {
         return _brush;
     }
+#endif
     [[nodiscard]] BrushStroke* MutableBrush() noexcept
     {
         return _brush.get();

@@ -100,10 +100,12 @@ protected:
     // Derived CPU/event stages use this acknowledgement-preserving route rather than Resume directly.
     // Clear suspended readiness before admitting the next Compute stage; refusal restores it.
     [[nodiscard]] bool ResumeDetachedReadback(JobTicket original) noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] GpuReadbackRows MappedRowsForTest() const noexcept
     {
         return _rows;
     }
+#endif
     // Owner-only observation after the actual graphics retirement acknowledgement. CPU continuation
     // registration can remain live for cancellation/retries; it is not a graphics resource or GPU charge.
     [[nodiscard]] bool ReadbackGraphicsRetiredOwner() const noexcept;

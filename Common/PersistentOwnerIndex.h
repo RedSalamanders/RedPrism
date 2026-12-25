@@ -64,6 +64,7 @@ public:
     {
         return Count(_root);
     }
+#if defined(ENABLE_TESTS)
     [[nodiscard]] unsigned int HeightForTest() const noexcept
     {
         return Height(_root);
@@ -72,6 +73,7 @@ public:
     {
         return _root.get();
     }
+#endif
     [[nodiscard]] std::uint64_t RetirementBytes() const noexcept
     {
         return _root ? _root->retirementBytes : 0;

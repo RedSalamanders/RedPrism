@@ -77,14 +77,17 @@ class PreparedLayerRows;
 struct UiBenchmarkState;
 struct HostFrameState;
 class UiCancellationObservation;
+#if defined(ENABLE_TESTS)
 struct ApplicationShutdownTestProbe;
 struct ApplicationProcessingTestProbe;
 struct ColorWorkTestGate;
 struct UtilityWorkTestGate;
 struct CloneReadbackTestGate;
 struct SizingWorkTestGate;
+#endif
 struct FinalPublicationCallbacks;
 struct SizeFinalPublicationWork;
+#if defined(ENABLE_TESTS)
 struct HistoryRestoreTestGate;
 struct HistoryResidencyTestGate;
 struct LayerRowsTestGate;
@@ -107,6 +110,7 @@ struct GradientWorkTestGate;
 struct PixelMoveWorkTestGate;
 struct ExportWorkTestGate;
 struct EndSessionWriteTestGate;
+#endif
 class WorkerWriteCompletion;
 struct TransformInspectorState;
 enum class SizeCardKind : std::uint8_t;
@@ -232,7 +236,9 @@ public:
                      std::optional<FileOutputTarget> deferredLegacy = {}) noexcept;
 
 private:
+#if defined(ENABLE_TESTS)
     [[nodiscard]] bool EnableSelectionOutlineForTest(bool allowHidden = true) noexcept;
+#endif
     [[nodiscard]] bool DescribeSelectionOutlineOwner(SelectionOutlineDisplayDescriptor&) noexcept override;
     void SelectionOutlineChangedOwner() noexcept override;
     void SelectionOutlineFailedOwner(SelectionOutlineDisplayKey, HRESULT) noexcept override;
@@ -254,14 +260,18 @@ private:
     [[nodiscard]] HRESULT StartLassoFinish(std::uint64_t opening) noexcept;
 
     class LassoDisplayTestOpeningJob;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] bool EnableLassoDraftDisplayForTest() noexcept;
+#endif
     void SyncPreparedLassoDraftOwner() noexcept;
     [[nodiscard]] bool DescribeLassoDraftOwner(LassoDraftDisplayDescriptor&) noexcept override;
     void LassoDraftChangedOwner() noexcept override;
     void LassoDraftFailedOwner(LassoDraftDisplayKey, HRESULT) noexcept override;
     [[nodiscard]] Renderer::LassoDraftFrame BorrowLassoDraftFrameOwner(float, float, float, float) noexcept override;
 
+#if defined(ENABLE_TESTS)
     [[nodiscard]] bool EnableCommittedDisplayForTest(bool allowHidden = true) noexcept;
+#endif
     [[nodiscard]] bool DescribeCommittedDisplayOwner(CommittedDisplayDescriptor& descriptor) noexcept override;
     void CommittedDisplayPublishedOwner(RecordedDisplayGraph* graph) noexcept override;
     void CommittedDisplayFailedOwner(CommittedDisplayKey key, HRESULT failure) noexcept override;
@@ -360,8 +370,10 @@ private:
     void SyncSelectionOverlay(const SelectionDisplayValue* shown) noexcept;
     [[nodiscard]] bool AdoptPreparedSelectionOutlineOwner(PreparedSelectionOutline outline, PreparedSelectionOutline::Loops& retired) noexcept;
     [[nodiscard]] float ChromeDpi() const noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] bool InitializePreparedDisplayOwner(bool allowHidden) noexcept;
     [[nodiscard]] bool InitializeResponsiveSourcesOwner(bool allowHidden, bool includeSelection = false) noexcept;
+#endif
     void DocumentChanged() noexcept;
     void BindCompositionDevice() noexcept;
     void CloseMainWindow() noexcept;
@@ -468,7 +480,9 @@ private:
     [[nodiscard]] HRESULT StartStrokeProcessing(std::uint64_t opening, bool processingSamples, bool warpReplay = false, bool warpLive = false) noexcept;
     void PrepareStrokeFinishJoinedShutdownOwner() noexcept;
     StrokeFinishJob* _strokeFinishCurrent = nullptr;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<struct StrokeFinishTestGate> _strokeFinishTestGate;
+#endif
     bool _asyncStrokeFinishEnabled  = false;
     bool _asyncStrokeSamplesEnabled = false;
     bool _asyncWarpLiveEnabled      = false; // ordinary activation requires actual lifecycle and G1 qualification
@@ -478,7 +492,9 @@ private:
     int RunStrokeOpeningHostSelfTest() noexcept;
     int RunSealedStrokeHostSelfTest() noexcept;
     int RunSealedCloneHostSelfTest() noexcept;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<struct StrokeOpeningTestGate> _strokeOpeningTestGate;
+#endif
     class CloneReadbackJob;
     class CloneLayerSourceJob;
     [[nodiscard]] HRESULT StartCloneReadback(std::uint64_t opening) noexcept;
@@ -488,7 +504,9 @@ private:
     int RunCloneReadbackSelfTest() noexcept;
     int RunCloneInputPolicySelfTest() noexcept;
     std::unique_ptr<CloneReadbackState, CloneReadbackState::Retire> _canvasCloneSample;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<CloneReadbackTestGate> _cloneReadbackTestGate;
+#endif
     void ContinueBrushStrokeAt(Vec2 pixel) noexcept;
     int RunCanvasBrushOpacitySelfTest() noexcept;
     int RunCanvasBrushCancellationSelfTest() noexcept;
@@ -960,7 +978,9 @@ private:
     int RunColorJobsSelfTest() noexcept;
     int RunColorDisplayHostSelfTest() noexcept;
     void CancelColorEdit(bool cancelQueued = true) noexcept;
+#if defined(ENABLE_TESTS)
     void CancelColorEditForTest() noexcept;
+#endif
     void OnAdjustAction(AdjustAction action, double value) noexcept override;
     void OnCurveChanged(std::vector<CurvePoint> points) noexcept override;
     void OnBandChanged(int index, double degrees) noexcept override;
@@ -1022,8 +1042,10 @@ private:
     int RunLayerMetadataSelfTest() noexcept;
     int RunLayerOpacityHostSelfTest() noexcept;
     int RunLayerOpacityContextsSelfTest() noexcept;
+#if defined(ENABLE_TESTS)
     bool OpenOpacityEditForTest(double value) noexcept;
     [[nodiscard]] bool MetadataAccountingSettledForTest() noexcept;
+#endif
     [[nodiscard]] HRESULT StartLayerMetadata(LayerMetadataKind kind,
                                              Guid target,
                                              std::wstring_view name                        = {},
@@ -1090,13 +1112,17 @@ private:
     std::optional<JobTicket> _hueReadbackTicket;
     std::optional<HistoryWorkStamp> _hueReadbackStamp;
     bool _hueReadbackEnabled  = false;
-    bool _hueCloseAfterPrefix = false;                       // Clock exhaustion drains accepted input before exact caller-owned drop.
+    bool _hueCloseAfterPrefix = false; // Clock exhaustion drains accepted input before exact caller-owned drop.
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ColorWorkTestGate> _hueReadbackTestGate; // Original descriptor owns the optional harness gate.
     std::uint32_t* _hueCapturesForTest = nullptr;            // Borrowed owner-only, cleared before the fixture exits.
+#endif
     int RunHueReadbackHostSelfTest() noexcept;
     class SamplerHostJob;
+#if defined(ENABLE_TESTS)
     HANDLE _samplerAcknowledgedForTest           = nullptr; // Owner-only borrowed harness event, cleared before its owner exits.
     std::uint32_t* _samplerSourceCapturesForTest = nullptr; // Borrowed owner-only counter; never read by a worker.
+#endif
     [[nodiscard]] SamplerOpening* FindSamplerOpening(std::uint64_t opening) noexcept;
     [[nodiscard]] const SamplerOpening* FindSamplerOpening(std::uint64_t opening) const noexcept;
     void SweepSamplerOpenings() noexcept;
@@ -1408,8 +1434,10 @@ private:
     // Declared before the session: a pending stroke tells its engine when the session drops it.
     GpuBrushCoverage _brushEngine;
     DocumentSession _session;
+#if defined(ENABLE_TESTS)
     ApplicationShutdownTestProbe* _shutdownTestProbe     = nullptr;
     ApplicationProcessingTestProbe* _processingTestProbe = nullptr;
+#endif
     JobScheduler _jobs;
     OwnerWorkMultiplexer _ownerWork;
     UtilityReadbackOwnerService _utilityReadback;
@@ -1442,10 +1470,12 @@ private:
     std::optional<DocumentReadAuthority> _lassoDraftDocument;
     HRESULT _lassoDraftDisplayFailure = S_OK;
 
+#if defined(ENABLE_TESTS)
     bool _selectionOutlineAllowHiddenForTest = false;
-    bool _selectionOutlineViewValid          = false;
-    bool _selectionOutlineEpochExhausted     = false;
-    HRESULT _selectionOutlineFailure         = S_OK;
+#endif
+    bool _selectionOutlineViewValid      = false;
+    bool _selectionOutlineEpochExhausted = false;
+    HRESULT _selectionOutlineFailure     = S_OK;
     CommittedDisplayController _committedDisplay;
     PendingDisplayClient _pendingDisplayClient{*this};
     CommittedDisplayController _pendingDisplay;
@@ -1455,8 +1485,10 @@ private:
     RecordedDisplayGraph* _acknowledgedCommittedDisplay = nullptr;
     RecordedDisplayGraph* _acknowledgedStrokePreview    = nullptr;
     bool _committedDisplayInitialized                   = false;
-    bool _committedDisplayAllowHiddenForTest            = false;
-    HRESULT _committedDisplayFailure                    = S_OK;
+#if defined(ENABLE_TESTS)
+    bool _committedDisplayAllowHiddenForTest = false;
+#endif
+    HRESULT _committedDisplayFailure = S_OK;
     std::optional<CommittedDisplayKey> _committedDisplayFailureKey;
     bool _gpuWorkInitialized = false;
     HRESULT _gpuBindingError = E_PENDING;
@@ -1475,11 +1507,15 @@ private:
     std::wstring _layerRowsHiddenPattern;
     bool _preparedLayerRowsEnabled = false;
     bool _layerRowsRetryAvailable  = false;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<LayerRowsTestGate> _layerRowsTestGate;
+#endif
 
     std::optional<JobTicket> _historyResidencyTicket;
     std::optional<HistoryWorkStamp> _historyResidencyStamp;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<HistoryResidencyTestGate> _historyResidencyTestGate;
+#endif
 
     HostLassoInput _lassoInput;
     std::uint64_t _lassoInputOpening = 0, _lassoAcquiredOpening = 0, _lassoSessionOpening = 0;
@@ -1503,43 +1539,61 @@ private:
     std::optional<HistoryWorkStamp> _hostFinishedStamp;
     std::optional<HistoryWorkStamp> _utilityStamp;
     std::optional<JobTicket> _utilityTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<UtilityWorkTestGate> _utilityWorkTestGate;
+#endif
     std::optional<HistoryWorkStamp> _sizingStamp;
     std::optional<HistoryWorkStamp> _selectionCommandStamp;
     std::optional<JobTicket> _selectionCommandTicket;
     std::optional<HistoryWorkStamp> _layerMetadataStamp;
     std::optional<JobTicket> _layerMetadataTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<LayerMetadataTestGate> _layerMetadataTestGate;
     std::shared_ptr<SelectionCommandTestGate> _selectionCommandTestGate;
     std::shared_ptr<SelectionCommandTestGate> _inverseSelectionTestGate;
+#endif
     std::optional<HistoryWorkStamp> _inverseSelectionStamp;
     std::optional<JobTicket> _inverseSelectionTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<SelectionOffsetTestGate> _selectionOffsetTestGate;
+#endif
     std::optional<HistoryWorkStamp> _selectionOffsetStamp;
     std::optional<JobTicket> _selectionOffsetTicket;
     std::optional<HistoryWorkStamp> _selectionNudgeStamp;
     std::optional<JobTicket> _selectionNudgeTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<SelectionNudgeTestGate> _selectionNudgeTestGate;
+#endif
     std::optional<HistoryWorkStamp> _selectionMoveCloseStamp;
     std::optional<JobTicket> _selectionMoveCloseTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<SelectionMoveCloseTestGate> _selectionMoveCloseTestGate;
+#endif
     std::optional<std::uint64_t> _pendingSelectionMoveCloseOpening;
     std::uint64_t _pendingSelectionMoveCloseDocumentSerial = 0;
     bool _pendingSelectionMoveCloseCancel                  = false;
     ContinuationReceipt _pendingSelectionMoveCloseReceipt;
     std::optional<HistoryWorkStamp> _wandLayerHostStamp;
     std::optional<JobTicket> _wandLayerHostTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<WandLayerHostTestGate> _wandLayerHostTestGate;
     std::shared_ptr<WandLayerHostTestGate> _wandOutputLifetimeTestGate;
     bool _traceWandForTest = false;
+#endif
     std::optional<HistoryWorkStamp> _historyRestoreStamp;
     std::optional<JobTicket> _historyRestoreTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<HistoryRestoreTestGate> _historyRestoreTestGate;
+#endif
     std::optional<JobTicket> _sizingTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<SizingWorkTestGate> _sizingWorkTestGate;
+#endif
     std::optional<JobTicket> _documentLifecycleTicket;
     std::optional<HistoryWorkStamp> _documentLifecycleStamp;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<struct DocumentLifecycleTestGate> _documentLifecycleTestGate;
+#endif
     std::optional<HistoryWorkStamp> _rasterEditStamp;
     std::optional<JobTicket> _rasterEditTicket;
     std::optional<HistoryWorkStamp> _clipboardStamp;
@@ -1548,52 +1602,78 @@ private:
     std::uint64_t _clipboardPrefillInvocation = 0;
     bool _newCanvasEdited                     = false;
     std::optional<ClipboardFingerprint::Binding> _clipboardBinding;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<struct ClipboardWorkTestGate> _clipboardWorkTestGate;
     std::shared_ptr<RasterEditTestGate> _rasterEditTestGate;
+#endif
     std::optional<JobTicket> _shapeTicket;
     std::optional<JobTicket> _maskTicket;
     std::optional<HistoryWorkStamp> _maskStamp;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<MaskWorkTestGate> _maskWorkTestGate;
+#endif
     std::optional<JobTicket> _transformWorkTicket;
     std::optional<HistoryWorkStamp> _transformWorkStamp;
     std::shared_ptr<TransformRestoreOwner> _transformRestoreOwner;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<TransformWorkTestGate> _transformWorkTestGate;
+#endif
     PreviewMailbox<TransformPreviewRequest> _transformPreviews;
     bool _transformPreviewMailboxOpen           = false;
     std::uint64_t _transformPreviewSeenRevision = 0, _transformPreviewSerial = 0;
     std::uint64_t _transformPreviewOpening = 0, _transformPreviewGeneration = 0;
     std::optional<JobTicket> _transformPreviewTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<struct TransformPreviewTestGate> _transformPreviewTestGate;
+#endif
     std::optional<JobTicket> _layerCopyTicket;
     std::optional<HistoryWorkStamp> _layerCopyStamp;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<LayerCopyWorkTestGate> _layerCopyWorkTestGate;
+#endif
     std::optional<HistoryWorkStamp> _shapeStamp;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ShapeWorkTestGate> _shapeWorkTestGate;
+#endif
     std::optional<ShapeDraft> _shapeCommitPreview;
     std::uint64_t _shapePreviewDocumentSerial = 0;
     std::uint32_t _shapePreviewArgb           = DocumentSession::kDefaultForegroundArgb;
     std::optional<JobTicket> _pathClassificationTicket;
     PathClassificationBatch _pathClassifications;
     bool _pathClassificationCancelled = false;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<FileWorkTestGate> _fileWorkTestGate;
+#endif
     std::optional<HistoryWorkStamp> _projectOpenStamp;
     std::optional<JobTicket> _projectOpenTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ProjectOpenTestGate> _projectOpenTestGate;
+#endif
     std::optional<HistoryWorkStamp> _imageImportStamp;
     std::optional<JobTicket> _imageImportTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ImageImportTestGate> _imageImportTestGate;
+#endif
     std::optional<HistoryWorkStamp> _projectSaveStamp;
     std::optional<JobTicket> _projectSaveTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ProjectSaveTestGate> _projectSaveTestGate;
+#endif
     std::shared_ptr<WorkerWriteCompletion> _projectSaveWrite;
     std::optional<HistoryWorkStamp> _exportStamp;
     std::optional<JobTicket> _exportTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ExportWorkTestGate> _exportWorkTestGate;
+#endif
     std::shared_ptr<WorkerWriteCompletion> _exportWrite;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<EndSessionWriteTestGate> _endSessionWriteTestGate;
+#endif
     ContinuationReceipt::Result _hostPrerequisite{HostOutcome::Pending, 0};
-    bool _hostSourceRegistered                  = false;
+    bool _hostSourceRegistered = false;
+#if defined(ENABLE_TESTS)
     bool _hostAdmissionAllocationFailureForTest = false;
+#endif
     enum class HostStage : std::uint8_t
     {
         Begin,
@@ -1657,7 +1737,9 @@ private:
     std::optional<JobTicket> _gradientPreviewTicket;
     std::optional<JobTicket> _gradientCommitTicket;
     std::optional<HistoryWorkStamp> _gradientCommitStamp;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<GradientWorkTestGate> _gradientWorkTestGate;
+#endif
     PreviewMailbox<PixelMoveRequest> _pixelMovePreviews;
     bool _pixelMoveMailboxOpen             = false;
     bool _pixelMoveCompleting              = false;
@@ -1667,7 +1749,9 @@ private:
     std::optional<JobTicket> _pixelMovePreviewTicket;
     std::optional<JobTicket> _pixelMoveCommitTicket;
     std::optional<HistoryWorkStamp> _pixelMoveCommitStamp;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<PixelMoveWorkTestGate> _pixelMoveWorkTestGate;
+#endif
     std::shared_ptr<const PixelMoveOpening> _pixelMoveOpening;
     std::uint64_t _pixelMoveOpeningSerial     = 0;
     std::uint64_t _pixelMoveOpeningId         = 0;
@@ -1681,7 +1765,9 @@ private:
     bool _colorHistogramAttempted             = false;
     std::optional<JobTicket> _colorPreviewTicket;
     std::optional<JobTicket> _colorHistogramTicket;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ColorWorkTestGate> _colorWorkTestGate;
+#endif
     JobActivity _jobActivity;
     std::uint64_t _jobQpcFrequency = 0;
     std::optional<JobTicket> _jobIndicatorTimer;

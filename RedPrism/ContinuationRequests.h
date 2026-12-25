@@ -399,12 +399,14 @@ static_assert(std::is_nothrow_copy_constructible_v<HostBorrowedRequestInput>);
     return std::nullopt;
 }
 
+#if defined(ENABLE_TESTS)
 enum class HostCopyFailureForTest : std::uint8_t
 {
     None,
     Input,
     Receipt
 };
+#endif
 
 enum class HostPathReadFailure : std::uint8_t
 {
@@ -563,6 +565,7 @@ public:
 
 private:
     friend class HostRequest;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] static std::optional<HostSelectedOutput> TryCreate(
         std::wstring_view value, HostInputBudget& budget, bool failCopyAllocationForTest, std::optional<ImageOutputVersion> version, bool guardedFile)
     {
@@ -589,6 +592,32 @@ private:
         }
         return HostSelectedOutput(std::move(path), std::move(reservation.value()), version, guardedFile);
     }
+#else
+    [[nodiscard]] static std::optional<HostSelectedOutput> TryCreate(std::wstring_view value,
+                                                                     HostInputBudget& budget,
+                                                                     std::optional<ImageOutputVersion> version,
+                                                                     bool guardedFile)
+    {
+        std::size_t bytes = sizeof(HostSelectedOutput) + 64;
+        if (value.size() > HostInputBudget::kMaxPathUnits || ! HostAddCopiedTextBytes(bytes, value))
+        {
+            return std::nullopt;
+        }
+        auto reservation = budget.TryReserve(bytes);
+        if (! reservation)
+        {
+            return std::nullopt;
+        }
+        std::wstring path(value);
+        std::size_t actualBytes = sizeof(HostSelectedOutput) + 64;
+        if (path.capacity() >= HostInputBudget::kStorageLimit / sizeof(wchar_t) || ! HostAddStorageBytes(actualBytes, path.capacity() + 1, sizeof(wchar_t)) ||
+            ! HostAddStorageBytes(actualBytes, 64, 1) || ! reservation.value().ReduceTo(actualBytes))
+        {
+            return std::nullopt;
+        }
+        return HostSelectedOutput(std::move(path), std::move(reservation.value()), version, guardedFile);
+    }
+#endif
     HostSelectedOutput(std::wstring path, HostInputBudget::Reservation reservation, std::optional<ImageOutputVersion> version, bool guardedFile) noexcept
         : _reservation(std::move(reservation)),
           _path(std::move(path)),
@@ -613,7 +642,11 @@ public:
     }
     // Host admission takes an already-owned, preflighted event payload. On refusal/allocation failure the caller
     // retains its input; no result remains Pending. Producers must bound borrowed values before copying them.
+#if defined(ENABLE_TESTS)
     [[nodiscard]] static std::optional<HostRequest> TryCreate(HostRequestInput& input, HostInputBudget& budget, bool failReceiptAllocationForTest = false)
+#else
+    [[nodiscard]] static std::optional<HostRequest> TryCreate(HostRequestInput& input, HostInputBudget& budget)
+#endif
     {
         const auto bytes = HostInputStorageBytes(input);
         if (! bytes)
@@ -625,13 +658,16 @@ public:
         {
             return std::nullopt;
         }
+#if defined(ENABLE_TESTS)
         if (failReceiptAllocationForTest)
         {
             throw std::bad_alloc{}; // receipt-allocation control after reservation, before input ownership moves
         }
+#endif
         auto completion = ContinuationCompletion::Create(); // throwing here returns the ticket without moving input
         return HostRequest(std::move(input), std::move(completion), std::move(reservation.value()));
     }
+#if defined(ENABLE_TESTS)
     [[nodiscard]] static std::optional<HostRequest> TryCopyPaths(std::span<const std::wstring_view> paths,
                                                                  HostPathAction action,
                                                                  std::optional<Vec2> dropPoint,
@@ -640,9 +676,19 @@ public:
     {
         return TryCopy(HostPathsView{paths, action, dropPoint}, budget, failure);
     }
+#else
+    [[nodiscard]] static std::optional<HostRequest> TryCopyPaths(std::span<const std::wstring_view> paths,
+                                                                 HostPathAction action,
+                                                                 std::optional<Vec2> dropPoint,
+                                                                 HostInputBudget& budget)
+    {
+        return TryCopy(HostPathsView{paths, action, dropPoint}, budget);
+    }
+#endif
     // Query lengths before calling this factory. The immediate reader fills admitted storage while the source
     // remains alive; no reader, source pointer or temporary uncharged string batch survives admission.
     template <typename Reader>
+#if defined(ENABLE_TESTS)
     [[nodiscard]] static std::optional<HostRequest> TryReadPaths(std::span<const std::size_t> lengths,
                                                                  HostPathAction action,
                                                                  std::optional<Vec2> dropPoint,
@@ -650,6 +696,14 @@ public:
                                                                  Reader&& reader,
                                                                  HostPathReadFailure& failure,
                                                                  HostCopyFailureForTest fault = HostCopyFailureForTest::None)
+#else
+    [[nodiscard]] static std::optional<HostRequest> TryReadPaths(std::span<const std::size_t> lengths,
+                                                                 HostPathAction action,
+                                                                 std::optional<Vec2> dropPoint,
+                                                                 HostInputBudget& budget,
+                                                                 Reader&& reader,
+                                                                 HostPathReadFailure& failure)
+#endif
     {
         static_assert(std::is_nothrow_invocable_r_v<bool, Reader&, std::size_t, std::span<wchar_t>>);
         failure           = HostPathReadFailure::Quota;
@@ -682,10 +736,12 @@ public:
                 failure = HostPathReadFailure::Read;
                 return std::nullopt;
             }
+#if defined(ENABLE_TESTS)
             if (fault == HostCopyFailureForTest::Input)
             {
                 throw std::bad_alloc{};
             }
+#endif
         }
         HostRequestInput input = std::move(paths);
         const auto actualBytes = HostInputStorageBytes(input);
@@ -693,14 +749,17 @@ public:
         {
             return std::nullopt;
         }
+#if defined(ENABLE_TESTS)
         if (fault == HostCopyFailureForTest::Receipt)
         {
             throw std::bad_alloc{};
         }
+#endif
         auto completion = ContinuationCompletion::Create();
         failure         = HostPathReadFailure::None;
         return HostRequest(std::move(input), std::move(completion), std::move(reservation.value()));
     }
+#if defined(ENABLE_TESTS)
     [[nodiscard]] static std::optional<HostRequest> TryCopyWrite(HostWriteFormat format,
                                                                  bool saveAs,
                                                                  std::optional<std::wstring_view> path,
@@ -716,6 +775,19 @@ public:
     {
         return TryCopy(HostLayerRenameView{id, name}, budget, failure);
     }
+#else
+    [[nodiscard]] static std::optional<HostRequest> TryCopyWrite(HostWriteFormat format,
+                                                                 bool saveAs,
+                                                                 std::optional<std::wstring_view> path,
+                                                                 HostInputBudget& budget)
+    {
+        return TryCopy(HostWriteView{format, saveAs, path}, budget);
+    }
+    [[nodiscard]] static std::optional<HostRequest> TryCopyRename(Guid id, std::optional<std::wstring_view> name, HostInputBudget& budget)
+    {
+        return TryCopy(HostLayerRenameView{id, name}, budget);
+    }
+#endif
     HostRequest(const HostRequest&)            = delete;
     HostRequest& operator=(const HostRequest&) = delete;
     HostRequest(HostRequest&& other) noexcept
@@ -790,6 +862,7 @@ public:
     }
     // Selection is an active-stage operation. On refusal or allocation failure preserve the old output; the
     // replacement's reservation must coexist with it. The returned view is borrowed only while this owner lives.
+#if defined(ENABLE_TESTS)
     [[nodiscard]] bool TrySelectOutput(std::wstring_view path,
                                        HostInputBudget& budget,
                                        bool failCopyAllocationForTest            = false,
@@ -808,6 +881,25 @@ public:
         _selectedOutput = std::move(output);
         return true;
     }
+#else
+    [[nodiscard]] bool TrySelectOutput(std::wstring_view path,
+                                       HostInputBudget& budget,
+                                       std::optional<ImageOutputVersion> version = {},
+                                       bool guardedFile                          = false)
+    {
+        if (_reservation._owner != &budget || Receipt().Read().outcome != ContinuationOutcome::Pending)
+        {
+            return false;
+        }
+        auto output = HostSelectedOutput::TryCreate(path, budget, version, guardedFile);
+        if (! output)
+        {
+            return false;
+        }
+        _selectedOutput = std::move(output);
+        return true;
+    }
+#endif
     [[nodiscard]] std::optional<std::wstring_view> SelectedOutputPath() const noexcept
     {
         return _selectedOutput ? std::optional<std::wstring_view>(_selectedOutput.value().Path()) : std::nullopt;
@@ -830,7 +922,11 @@ public:
     }
 
 private:
+#if defined(ENABLE_TESTS)
     [[nodiscard]] static std::optional<HostRequest> TryCopy(const HostBorrowedRequestInput& borrowed, HostInputBudget& budget, HostCopyFailureForTest failure)
+#else
+    [[nodiscard]] static std::optional<HostRequest> TryCopy(const HostBorrowedRequestInput& borrowed, HostInputBudget& budget)
+#endif
     {
         const auto bytes = HostBorrowedInputStorageBytes(borrowed);
         if (! bytes)
@@ -843,7 +939,11 @@ private:
             return std::nullopt;
         }
         HostRequestInput input = std::visit(
+#if defined(ENABLE_TESTS)
             [failure](const auto& value) -> HostRequestInput
+#else
+            [](const auto& value) -> HostRequestInput
+#endif
         {
             using Input = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<Input, HostPathsView>)
@@ -853,10 +953,12 @@ private:
                 for (const auto path : value.paths)
                 {
                     owned.paths.emplace_back(path);
+#if defined(ENABLE_TESTS)
                     if (failure == HostCopyFailureForTest::Input)
                     {
                         throw std::bad_alloc{}; // exercise retirement with a partially copied ordered batch
                     }
+#endif
                 }
                 return owned;
             }
@@ -870,19 +972,23 @@ private:
             }
         },
             borrowed);
+#if defined(ENABLE_TESTS)
         if (failure == HostCopyFailureForTest::Input)
         {
             throw std::bad_alloc{};
         }
+#endif
         const auto actualBytes = HostInputStorageBytes(input);
         if (! actualBytes || ! reservation.value().ReduceTo(actualBytes.value()))
         {
             return std::nullopt;
         }
+#if defined(ENABLE_TESTS)
         if (failure == HostCopyFailureForTest::Receipt)
         {
             throw std::bad_alloc{};
         }
+#endif
         auto completion = ContinuationCompletion::Create();
         return HostRequest(std::move(input), std::move(completion), std::move(reservation.value()));
     }

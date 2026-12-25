@@ -2,7 +2,9 @@
 
 #include "ChromeHost.h"
 #include "KeyboardState.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.CloneReadbackTestGate.h"
+#endif
 
 #include <cstdint>
 #include <exception>
@@ -396,8 +398,10 @@ void Application::ReplayCanvasBrush() noexcept
                 FinishHostContinuation({HostOutcome::Failed, E_FAIL});
                 return;
             }
+#if defined(ENABLE_TESTS)
             if (captured->kind == BrushKind::Clone && _cloneReadbackTestGate && _cloneReadbackTestGate->observeAdoption)
                 (void)PostThreadMessageW(GetCurrentThreadId(), CloneReadbackTestGate::kMessage, 3, 0);
+#endif
             break;
         case CanvasBrushInput::Action::Move:
             ContinueBrushStrokeAt(event->sample.point);

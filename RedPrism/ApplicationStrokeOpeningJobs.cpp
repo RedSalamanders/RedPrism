@@ -1,6 +1,8 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.StrokeOpeningTestGate.h"
+#endif
 #include "resource.h"
 
 #include <algorithm>
@@ -17,18 +19,21 @@ namespace
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)
-#pragma warning(disable : 4625 4626)
+#pragma warning(disable : 4625 4626 5027)
 struct OpeningPayload final : DeferredReleaseNode
 {
     std::optional<StrokeOpeningInput> input;
     std::optional<StrokeOpeningResult> result;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<StrokeOpeningTestGate> gate;
     std::uint32_t ownerThread = 0;
+#endif
     OpeningPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<OpeningPayload> owned(static_cast<OpeningPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~OpeningPayload()
     {
         if (gate)
@@ -37,6 +42,7 @@ struct OpeningPayload final : DeferredReleaseNode
             gate->retired.store(true, std::memory_order_release);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -64,9 +70,12 @@ public:
         : _owner(owner),
           _stamp(stamp),
           _opening(opening),
-          _bytes(bytes),
+          _bytes(bytes)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._strokeOpeningTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
 
@@ -80,18 +89,22 @@ public:
         {
             // Original complete admission precedes even the worker allocation of the capture owner.
             _payload.reset(std::make_unique<OpeningPayload>().release());
-            _payload->bytes       = (std::max)(_bytes, kDeferredReleaseThreshold);
+            _payload->bytes = (std::max)(_bytes, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             _payload->gate        = _gate;
             _payload->ownerThread = _ownerThread;
+#endif
             return {};
         }
         if (! _payload->input)
             return {JobStatus::Failed, E_UNEXPECTED};
+#if defined(ENABLE_TESTS)
         if (_gate)
         {
             _gate->prepares.fetch_add(1);
             _gate->offowner.fetch_add(GetCurrentThreadId() != _ownerThread ? 1u : 0u);
         }
+#endif
         _payload->result.emplace(DocumentSession::PrepareStrokeOpeningPublication(std::move(_payload->input.value()), context.cancellation, {}));
         _payload->input.reset(); // Worker only: all captured source owners retire off the dispatcher.
         _prepared = true;
@@ -99,6 +112,7 @@ public:
             return {JobStatus::Cancelled};
         if (_payload->result->status != StrokeOpeningStatus::Ready || ! _payload->result->prepared)
             return {JobStatus::Failed, _payload->result->status == StrokeOpeningStatus::TooLarge ? HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) : E_INVALIDARG};
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->holdAfterPreparation)
         {
             if (! PostThreadMessageW(_ownerThread, StrokeOpeningTestGate::kMessage, 0, 0))
@@ -112,6 +126,7 @@ public:
             if (_gate->failureResult)
                 return _gate->failureResult.value();
         }
+#endif
         return {};
     }
 
@@ -215,8 +230,10 @@ public:
         else
         {
             _payload->input.emplace(std::move(input.value()));
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->captures.fetch_add(1);
+#endif
         }
         _terminal = FAILED(_captureError);
         _cleanup  = _terminal;
@@ -289,8 +306,10 @@ private:
     const HistoryWorkStamp _stamp;
     const std::uint64_t _opening;
     const std::uint64_t _bytes;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<StrokeOpeningTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<OpeningPayload, RetireOpeningPayload> _payload;
     HRESULT _captureError = S_OK;
     bool _prepared        = false;

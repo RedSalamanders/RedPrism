@@ -1,6 +1,8 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.LayerCopyWorkTestGate.h"
+#endif
 #include "resource.h"
 
 #include <algorithm>
@@ -16,18 +18,21 @@ namespace
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)
-#pragma warning(disable : 4625 4626)
+#pragma warning(disable : 4625 4626 5027)
 struct LayerCopyPayload final : DeferredReleaseNode
 {
     std::optional<LayerCopyInput> input;
     std::optional<LayerCopyResult> prepared;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<LayerCopyWorkTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     LayerCopyPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* value) noexcept { const std::unique_ptr<LayerCopyPayload> owned(static_cast<LayerCopyPayload*>(value)); };
     }
+#if defined(ENABLE_TESTS)
     ~LayerCopyPayload()
     {
         if (gate)
@@ -36,6 +41,7 @@ struct LayerCopyPayload final : DeferredReleaseNode
             gate->retired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -63,9 +69,12 @@ public:
         : _owner(owner),
           _stamp(stamp),
           _authority(owner._session.CaptureImageImportAuthority()),
-          _retirement(retirement),
+          _retirement(retirement)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._layerCopyWorkTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
 
@@ -75,14 +84,17 @@ public:
             return {JobStatus::Cancelled};
         if (_refreshResidency)
         {
+#if defined(ENABLE_TESTS)
             if (_gate && _gate->throwResidencyRefresh)
                 throw std::bad_alloc{};
+#endif
             const bool refreshed = _payload && _payload->prepared && _payload->prepared->publication &&
                                    _payload->prepared->publication->RefreshHistoryResidency(context.cancellation);
             return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : refreshed ? JobResult{} : JobResult{JobStatus::Failed, E_FAIL};
         }
         if (! _payload)
             return {}; // Whole admission precedes the owner snapshot and every pixel/history allocation.
+#if defined(ENABLE_TESTS)
         if (_gate && ! _gate->afterPreparation)
         {
             const auto result = PassGate(context);
@@ -105,7 +117,12 @@ public:
             _gate->preparations.fetch_add(1);
         _payload->prepared.emplace(DocumentSession::PrepareLayerCopyPublication(
             std::move(_payload->input.value()), context.executor, context.cancellation, {}, _gate ? observer : DocumentHistory::PrepareObserver{}));
+#else
+        _payload->prepared.emplace(DocumentSession::PrepareLayerCopyPublication(
+            std::move(_payload->input.value()), context.executor, context.cancellation, {}, DocumentHistory::PrepareObserver{}));
+#endif
         _payload->input.reset(); // Any remaining copied source and history owners retire on this worker.
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->lateResidencySource.HasStorage() && _payload->prepared->publication)
         {
             if (! _gate->lateResidencySource.Data())
@@ -118,6 +135,7 @@ public:
             if (result.status != JobStatus::Finished)
                 return result;
         }
+#endif
         return context.cancellation.IsCancelled() || _payload->prepared->status == LayerCopyStatus::Cancelled ? JobResult{JobStatus::Cancelled} : JobResult{};
     }
 
@@ -138,6 +156,7 @@ public:
                 return false;
             }
             _refreshResidency = true;
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->residencyRefreshes.fetch_add(1);
@@ -150,11 +169,16 @@ public:
                     (void)_owner._jobs.Cancel(ticket);
                 return true;
             }
+#else
+            if (_owner._jobs.Resume(ticket))
+                return true;
+#endif
             _captureError = E_UNEXPECTED;
             return false;
         }
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captures.fetch_add(1);
@@ -163,11 +187,14 @@ public:
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload.reset(std::make_unique<LayerCopyPayload>().release());
-            _payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            _payload->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             _payload->gate        = _gate;
             _payload->ownerThread = _ownerThread;
-            auto input            = _owner._session.PrepareLayerCopyInput();
+#endif
+            auto input = _owner._session.PrepareLayerCopyInput();
             if (! input)
             {
                 _captureError = E_ABORT;
@@ -240,6 +267,7 @@ private:
                _owner._activeHostRequest->ordinal == _stamp.ordinal && _owner._activeHostRequest->documentSerial == _stamp.documentSerial &&
                _owner._session.CanApplyImageImport(_authority);
     }
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         _gate->visits.fetch_add(1);
@@ -251,12 +279,15 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     Application& _owner; // Only owner callbacks use Application; Run sees detached state and the immutable gate.
     const HistoryWorkStamp _stamp;
     const ImageImportAuthority _authority;
     const std::uint64_t _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<LayerCopyWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<LayerCopyPayload, RetireLayerCopyPayload> _payload;
     DocumentHistory::ResidencyPermit _residencyPermit;
     bool _refreshResidency = false;
@@ -290,16 +321,20 @@ HRESULT Application::StartLayerCopy() noexcept
     HRESULT result = E_OUTOFMEMORY;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_layerCopyWorkTestGate && _layerCopyWorkTestGate->throwAdmissionFailure)
             throw std::bad_alloc{};
+#endif
         std::unique_ptr<Job> job = std::make_unique<LayerCopyJob>(*this, _layerCopyStamp.value(), held + whole * 2);
         JobTicket ticket;
         result = static_cast<HRESULT>(_jobs.Submit(job, {JobClass::Commit, _session.DocumentSerial(), whole}, ticket));
         if (SUCCEEDED(result))
         {
             _layerCopyTicket = ticket;
+#if defined(ENABLE_TESTS)
             if (_layerCopyWorkTestGate)
                 _layerCopyWorkTestGate->reservationBytes = whole;
+#endif
         }
     }
     catch (const std::bad_alloc&)

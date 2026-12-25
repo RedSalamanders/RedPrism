@@ -13,6 +13,7 @@ class OwnerWorkMultiplexer final : public OwnerWorkPump
 public:
     static constexpr std::size_t kCapacity = 11;
 
+#if defined(ENABLE_TESTS)
     [[nodiscard]] std::size_t SourceCountForTest() const noexcept
     {
         std::size_t count = 0;
@@ -27,6 +28,7 @@ public:
                 return true;
         return false;
     }
+#endif
     [[nodiscard]] bool Attach(OwnerWorkPump& source) noexcept
     {
         if (_pumping || &source == this)

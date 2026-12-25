@@ -119,8 +119,10 @@ struct GpuUploadQueue::Impl final
     std::size_t next                       = 0;
     bool registered                        = false;
     bool stopped                           = false;
-    unsigned int busyMaps                  = 0;
-    unsigned int mapAttempts               = 0;
+#if defined(ENABLE_TESTS)
+    unsigned int busyMaps    = 0;
+    unsigned int mapAttempts = 0;
+#endif
 
     void CheckOwner() const noexcept
     {
@@ -211,9 +213,13 @@ struct GpuUploadQueue::Impl final
         desc.SampleDesc.Count = 1;
         desc.Usage            = D3D11_USAGE_STAGING;
         desc.CPUAccessFlags   = D3D11_CPU_ACCESS_WRITE;
-        HRESULT result        = S_OK;
+#if defined(ENABLE_TESTS)
+        HRESULT result = S_OK;
         if (! queue.FailAt(GpuUploadFailurePoint::StagingCreation, result))
             result = device->CreateTexture2D(&desc, nullptr, slot.staging.put());
+#else
+        HRESULT result = device->CreateTexture2D(&desc, nullptr, slot.staging.put());
+#endif
         if (SUCCEEDED(result))
         {
             slot.bytes = required;
@@ -227,19 +233,25 @@ struct GpuUploadQueue::Impl final
     {
         slot.signalled.store(false, std::memory_order_relaxed);
         slot.completionFence = fence;
-        HRESULT injected     = E_FAIL;
+#if defined(ENABLE_TESTS)
+        HRESULT injected = E_FAIL;
+#endif
         if (! alreadyRearmed)
         {
+#if defined(ENABLE_TESTS)
             if (queue.FailAt(GpuUploadFailurePoint::WaitRearm, injected))
                 return injected;
+#endif
             if (! scheduler->RearmEventWait(slot.wait))
                 return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
         }
+#if defined(ENABLE_TESTS)
         const auto signalPoint = recovery       ? GpuUploadFailurePoint::RecoverySignal
                                  : slot.mipView ? GpuUploadFailurePoint::MipSignal
                                                 : GpuUploadFailurePoint::CopySignal;
         if (queue.FailAt(signalPoint, injected))
             return injected;
+#endif
         if (recovery)
             return dxgiDevice2 ? dxgiDevice2->EnqueueSetEvent(slot.event.get()) : E_NOINTERFACE;
         if (route == GpuCapabilities::CompletionRoute::MonitoredFence)
@@ -258,16 +270,22 @@ struct GpuUploadQueue::Impl final
     void RecordMip(Slot& slot) noexcept
     {
         HRESULT result = device->GetDeviceRemovedReason();
+#if defined(ENABLE_TESTS)
         if (FAILED(result) || queue.FailAt(GpuUploadFailurePoint::MipRecording, result))
+#else
+        if (FAILED(result))
+#endif
         {
             Finish(slot, result);
             return;
         }
+#if defined(ENABLE_TESTS)
         if (queue.FailAt(GpuUploadFailurePoint::WaitRearm, result))
         {
             Finish(slot, result);
             return;
         }
+#endif
         if (! scheduler->RearmEventWait(slot.wait))
         {
             Finish(slot, HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
@@ -329,9 +347,12 @@ struct GpuUploadQueue::Impl final
             ++inFlight;
         slot.state   = State::MapBarrier; // charged even if this map fails
         slot.context = context;
+#if defined(ENABLE_TESTS)
         if (mapAttempts != std::numeric_limits<unsigned int>::max())
             ++mapAttempts;
+#endif
         D3D11_MAPPED_SUBRESOURCE mapped{};
+#if defined(ENABLE_TESTS)
         if (busyMaps != 0)
         {
             --busyMaps;
@@ -339,6 +360,9 @@ struct GpuUploadQueue::Impl final
         }
         else if (! queue.FailAt(GpuUploadFailurePoint::Map, result))
             result = slot.context->Map(slot.staging.get(), 0, D3D11_MAP_WRITE, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+#else
+        result = slot.context->Map(slot.staging.get(), 0, D3D11_MAP_WRITE, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+#endif
         if (result == DXGI_ERROR_WAS_STILL_DRAWING && ! slot.retry)
         {
             slot.retry = true;
@@ -354,9 +378,11 @@ struct GpuUploadQueue::Impl final
         }
         D3D11_TEXTURE2D_DESC desc{};
         slot.staging->GetDesc(&desc);
+#if defined(ENABLE_TESTS)
         HRESULT pitchFailure = E_FAIL;
         if (queue.FailAt(GpuUploadFailurePoint::MappedPitch, pitchFailure))
             mapped.RowPitch = static_cast<UINT>(kMaxRowBytes + 1);
+#endif
         const std::uint64_t actualBytes = static_cast<std::uint64_t>(mapped.RowPitch) * desc.Height;
         const std::uint64_t retained    = stagingBytes - slot.bytes;
         if (! mapped.pData || mapped.RowPitch < static_cast<std::uint64_t>(slot.width) * Channels(slot.format) || mapped.RowPitch > kMaxRowBytes ||
@@ -412,9 +438,11 @@ HRESULT GpuUploadQueue::Initialize(JobScheduler& scheduler, OwnerWorkMultiplexer
         return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
     try
     {
+#if defined(ENABLE_TESTS)
         HRESULT injected = E_OUTOFMEMORY;
         if (FailAt(GpuUploadFailurePoint::ImplementationAllocation, injected))
             throw std::bad_alloc{}; // Test the same explicit noexcept allocation boundary as make_unique.
+#endif
         _impl = std::make_unique<Impl>(*this);
     }
     catch (const std::bad_alloc&)
@@ -428,29 +456,41 @@ HRESULT GpuUploadQueue::Initialize(JobScheduler& scheduler, OwnerWorkMultiplexer
         return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
     for (auto& slot : self.slots)
     {
-        slot.owner       = &self;
+        slot.owner = &self;
+#if defined(ENABLE_TESTS)
         HRESULT injected = E_FAIL;
         if (FailAt(GpuUploadFailurePoint::EventCreation, injected))
             return injected;
+#endif
         slot.event.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
         if (! slot.event)
             return HRESULT_FROM_WIN32(GetLastError());
+#if defined(ENABLE_TESTS)
         HRESULT result = S_OK;
         if (! FailAt(GpuUploadFailurePoint::WaitRegistration, result))
             result = scheduler.RegisterEventWait(slot.event.get(), Impl::Signalled, &slot, slot.wait);
+#else
+        HRESULT result = scheduler.RegisterEventWait(slot.event.get(), Impl::Signalled, &slot, slot.wait);
+#endif
         if (FAILED(result))
             return result;
     }
+#if defined(ENABLE_TESTS)
     HRESULT injected = E_FAIL;
     if (FailAt(GpuUploadFailurePoint::OwnerRegistration, injected))
         return injected;
+#endif
     if (! (routes ? routes->Attach(*this) : scheduler.RegisterOwnerWork(*this)))
         return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
     self.registered = true;
     return S_OK;
 }
 
+#if defined(ENABLE_TESTS)
 HRESULT GpuUploadQueue::Bind(ID3D11Device* device, ID3D11DeviceContext* context, bool forceEventForTest) noexcept
+#else
+HRESULT GpuUploadQueue::Bind(ID3D11Device* device, ID3D11DeviceContext* context) noexcept
+#endif
 {
     if (! _impl || _impl->stopped)
         return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
@@ -462,10 +502,14 @@ HRESULT GpuUploadQueue::Bind(ID3D11Device* device, ID3D11DeviceContext* context,
     HRESULT result = GpuCapabilities::Probe(device, context, report);
     if (FAILED(result))
         return result;
+#if defined(ENABLE_TESTS)
     const auto route = forceEventForTest ? report.dxgiDevice2Available && SUCCEEDED(report.dxgiDevice2QueryResult)
                                                ? GpuCapabilities::CompletionRoute::EnqueueSetEvent
                                                : GpuCapabilities::CompletionRoute::None
                                          : GpuCapabilities::SelectCompletionRoute(report);
+#else
+    const auto route = GpuCapabilities::SelectCompletionRoute(report);
+#endif
     if (route == GpuCapabilities::CompletionRoute::None)
         return E_NOINTERFACE;
     wil::com_ptr_nothrow<ID3D11DeviceContext4> context4;
@@ -784,11 +828,16 @@ void GpuUploadQueue::Pump() noexcept
                 else
                 {
                     // Refusal to arm causes no copy. Arm() rearms as well, which is harmless before signalling.
+#if defined(ENABLE_TESTS)
                     HRESULT rearmFailure = E_FAIL;
                     if (self.queue.FailAt(GpuUploadFailurePoint::WaitRearm, rearmFailure))
                         self.Finish(slot, rearmFailure);
                     else if (! self.scheduler->RearmEventWait(slot.wait))
                         self.Finish(slot, HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
+#else
+                    if (! self.scheduler->RearmEventWait(slot.wait))
+                        self.Finish(slot, HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
+#endif
                     else
                     {
                         const D3D11_BOX box{0, 0, 0, slot.width, slot.height, 1};
@@ -884,6 +933,7 @@ GpuCapabilities::CompletionRoute GpuUploadQueue::CompletionRoute() const noexcep
 {
     return _impl ? _impl->route : GpuCapabilities::CompletionRoute::None;
 }
+#if defined(ENABLE_TESTS)
 void GpuUploadQueue::SetMapBusyForTest(unsigned int attempts) noexcept
 {
     if (! _impl)
@@ -927,3 +977,4 @@ unsigned int GpuUploadQueue::FailureHitsForTest() const noexcept
 {
     return _failureHits;
 }
+#endif

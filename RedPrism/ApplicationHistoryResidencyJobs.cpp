@@ -1,7 +1,9 @@
 #include "Application.h"
 
 #include "ChromeHost.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.HistoryResidencyTestGate.h"
+#endif
 #include "resource.h"
 
 #include <algorithm>
@@ -24,13 +26,16 @@ struct ResidencyPayload final : DeferredReleaseNode
     DocumentHistory::StateView history;
     std::optional<CanvasDocument> document;
     std::optional<DocumentHistory::Publication> publication;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<HistoryResidencyTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     ResidencyPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<ResidencyPayload> owned(static_cast<ResidencyPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~ResidencyPayload()
     {
         if (gate)
@@ -39,6 +44,7 @@ struct ResidencyPayload final : DeferredReleaseNode
             gate->retired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -153,9 +159,12 @@ public:
         : _owner(owner),
           _stamp(stamp),
           _generation(owner._session.Generation()),
-          _retirement(retirement),
+          _retirement(retirement)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._historyResidencyTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
 
@@ -167,19 +176,24 @@ public:
             return {}; // Admission precedes the resumable owner capture.
         if (_refresh)
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->refreshes.fetch_add(1);
+#endif
             const bool refreshed =
                 _payload->publication && DocumentHistory::RefreshPreparedResidency(_payload->publication.value(), _payload->document, context.cancellation);
             return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : refreshed ? JobResult{} : JobResult{JobStatus::Failed, E_FAIL};
         }
+#if defined(ENABLE_TESTS)
         if (_gate)
         {
             _gate->preparations.fetch_add(1);
             if (_gate->throwPrepareFailure)
                 throw std::bad_alloc{};
         }
+#endif
         _payload->publication = DocumentHistory::PrepareResidencyMaintenance(std::move(_payload->history), _payload->document, context.cancellation);
+#if defined(ENABLE_TESTS)
         if (_payload->publication && _gate && _gate->hold)
         {
             if (! PostThreadMessageW(_ownerThread, HistoryResidencyTestGate::kMessage, 0, 0))
@@ -191,6 +205,7 @@ public:
             if (waited != WAIT_OBJECT_0)
                 return {JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         }
+#endif
         return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled}
                : _payload->publication            ? JobResult{}
                                                   : JobResult{JobStatus::Failed, E_FAIL};
@@ -221,7 +236,8 @@ public:
         try
         {
             _payload.reset(std::make_unique<ResidencyPayload>().release());
-            _payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            _payload->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             _payload->gate        = _gate;
             _payload->ownerThread = _ownerThread;
             if (_gate)
@@ -231,6 +247,7 @@ public:
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->history  = _owner._session.history.CaptureState();
             _payload->document = std::as_const(_owner._session).Document();
             if (_owner._jobs.Resume(ticket))
@@ -273,6 +290,7 @@ public:
             error   = E_ABORT;
         }
         _permit.Reset();
+#if defined(ENABLE_TESTS)
         if (_gate)
         {
             _gate->published.store(outcome == HostOutcome::Succeeded);
@@ -280,6 +298,7 @@ public:
             _gate->failed.store(outcome == HostOutcome::Failed);
             _gate->stale.store(outcome == HostOutcome::Stale);
         }
+#endif
         _owner._historyResidencyTicket.reset();
         _owner._historyResidencyStamp.reset();
         (void)_owner._historyWork.Finish(_stamp);
@@ -306,8 +325,10 @@ private:
     const HistoryWorkStamp _stamp;
     const std::uint64_t _generation;
     const std::uint64_t _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<HistoryResidencyTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<ResidencyPayload, RetireResidencyPayload> _payload;
     DocumentHistory::ResidencyPermit _permit;
     bool _refresh              = false;
@@ -351,8 +372,10 @@ HRESULT Application::StartHistoryResidencyMaintenance() noexcept
             retirement += memory * 2;
             try
             {
+#if defined(ENABLE_TESTS)
                 if (_historyResidencyTestGate)
                     _historyResidencyTestGate->reservationBytes = memory;
+#endif
                 std::unique_ptr<Job> job = std::make_unique<HistoryResidencyJob>(*this, _historyResidencyStamp.value(), retirement);
                 JobTicket ticket;
                 result = static_cast<HRESULT>(_jobs.Submit(job, {JobClass::Commit, _session.DocumentSerial(), memory}, ticket));

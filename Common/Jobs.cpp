@@ -1704,6 +1704,7 @@ bool JobScheduler::InAcknowledgedJobCallback(JobTicket original) const noexcept
     return _impl->inCallback && _impl->acknowledgedJobCallback == original;
 }
 
+#if defined(ENABLE_TESTS)
 JobScheduler::UiReadiness JobScheduler::UiReadinessForTest() const noexcept
 {
     if (! _impl || _impl->closed)
@@ -1716,6 +1717,7 @@ JobScheduler::UiReadiness JobScheduler::UiReadinessForTest() const noexcept
             ! _impl->workers.ShutdownToken().stop_requested() && _impl->ownerWork && _impl->ownerWork->HasReady(),
             _impl->memoryChanged.load(std::memory_order_acquire) || (_impl->sharedMemory && _impl->sharedMemory->HasPending())};
 }
+#endif
 
 void* JobScheduler::WakeHandle() const noexcept
 {

@@ -45,10 +45,12 @@ public:
     HRESULT CreateDeviceResources(ID3D11Device* device, ID3D11DeviceContext* context, GpuRecordingCommands* recording = nullptr) noexcept;
     // Private producer-only preparation. Seed only from a retained, published/sealed graph whose owner blits
     // without editing its cache. This copies immutable raster residents, never adjustment/stroke writable targets.
+#if defined(ENABLE_TESTS)
     [[nodiscard]] ID3D11Texture2D* PreparedDisplayTextureForTest() const noexcept
     {
         return _recordedDisplaySealed ? _canvas[_front].texture.texture.get() : nullptr;
     }
+#endif
     HRESULT SeedRasterResidencyForWork(const CanvasRenderer& stable) noexcept;
     HRESULT SealRecordedDisplayForWork() noexcept;
     // Parent has separately joined recording and acknowledged every original command batch. This binds the
@@ -172,11 +174,13 @@ public:
     {
         return _stroke.has_value();
     }
+#if defined(ENABLE_TESTS)
     // Harness borrow after the original recorder joined; no device commands, upload or source creation.
     [[nodiscard]] std::shared_ptr<const PreparedPixelMovePreview> PixelPreviewForTestOwner() const noexcept
     {
         return _stroke ? _stroke->pixelSource : nullptr;
     }
+#endif
     // The layer and target (its mask or its image) the preview draws for, while one is live.
     [[nodiscard]] std::optional<Guid> StrokeLayerID() const noexcept
     {
@@ -224,9 +228,11 @@ public:
     {
         return _regions.size();
     }
+#if defined(ENABLE_TESTS)
     // The largest texture side the composition asks for: the Direct3D 11 limit (16 384); tests lower it to prove the
     // oversize paths on small documents.
     void SetTextureLimitForTest(int limit) noexcept;
+#endif
     [[nodiscard]] int TextureLimit() const noexcept
     {
         return _textureLimit;

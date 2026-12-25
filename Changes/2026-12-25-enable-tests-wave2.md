@@ -1,0 +1,1 @@
+- Gate remaining dormant `TestGate`/`TestProbe` plumbing, `Runtime.Tests.*`/`Support.Tests.*` includes, and `*ForTest` inspection/fault-injection hooks across `Common/` and `RedPrism/` behind `#if defined(ENABLE_TESTS)` (Wave 2 of Production Release vs. `ENABLE_TESTS` separation).

@@ -163,10 +163,12 @@ public:
         static const SavePlan empty;
         return empty;
     }
+#if defined(ENABLE_TESTS)
     [[nodiscard]] std::weak_ptr<const void> WeakStorageForTest() const noexcept
     {
         return _root;
     }
+#endif
     [[nodiscard]] std::optional<RecordOwnershipBounds> OwnershipBounds() const noexcept
     {
         return _root ? _root->bounds : std::nullopt;

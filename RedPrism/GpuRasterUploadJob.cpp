@@ -135,6 +135,7 @@ GpuRasterUploadJob::GpuRasterUploadJob(JobScheduler& scheduler,
         _creationCaptureResult = E_UNEXPECTED;
 }
 
+#if defined(ENABLE_TESTS)
 void GpuRasterUploadJob::SetRowObserverForTest(RasterUploadRowObserver observer, void* context) noexcept
 {
     assert(_phase == Phase::Prepare);
@@ -158,6 +159,7 @@ bool GpuRasterUploadJob::SetCreationFailureForTest(GpuRasterCreationFailure poin
 {
     return _phase == Phase::Prepare && _creationMode && _creation.SetFailureForTest(point, error);
 }
+#endif
 
 JobResult GpuRasterUploadJob::Run(JobContext& context)
 {
@@ -195,17 +197,22 @@ JobResult GpuRasterUploadJob::Run(JobContext& context)
     }
     if (_phase == Phase::Filling)
     {
-        const auto& layout     = _input->Layout();
-        const auto status      = ReduceRasterBlocksForUpload(layout.Source(),
-                                                             layout.BaseChunkAt(_chunk),
-                                                             _rows.data,
-                                                             _rows.capacity,
-                                                             _rows.rowPitch,
-                                                             _input->_sourceRow,
-                                                             _input->_channelSums,
-                                                             context.cancellation,
-                                                             _observer,
-                                                             _observerContext);
+        const auto& layout = _input->Layout();
+        const auto status  = ReduceRasterBlocksForUpload(layout.Source(),
+                                                         layout.BaseChunkAt(_chunk),
+                                                         _rows.data,
+                                                         _rows.capacity,
+                                                         _rows.rowPitch,
+                                                         _input->_sourceRow,
+                                                         _input->_channelSums,
+                                                         context.cancellation,
+#if defined(ENABLE_TESTS)
+                                                        _observer,
+                                                        _observerContext);
+#else
+                                                        nullptr,
+                                                        nullptr);
+#endif
         const auto fill        = status == RasterUploadWorkStatus::Ready       ? GpuUploadFill::Ready
                                  : status == RasterUploadWorkStatus::Cancelled ? GpuUploadFill::Cancelled
                                                                                : GpuUploadFill::Failed;
@@ -215,8 +222,10 @@ JobResult GpuRasterUploadJob::Run(JobContext& context)
         // Final access to the borrowed writable rows. The owner may finish the copy before this worker's
         // scheduler completion is drained, but the receiver remains owned by this exact record either way.
         _workerPublished = _queue.PublishFilled(_rows.lease, fill);
+#if defined(ENABLE_TESTS)
         if (_publicationObserver)
             _publicationObserver(_publicationContext, context);
+#endif
         return _workerPublished ? result : JobResult{JobStatus::Failed, E_UNEXPECTED};
     }
     return _phase == Phase::AfterChunk || _phase == Phase::AfterMip ? _workerResult : JobResult{JobStatus::Failed, E_UNEXPECTED};
