@@ -5,7 +5,9 @@
 #include "GpuCapabilities.h"
 #include "GpuRecordingCommands.h"
 #include "PreparedLayerRows.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.StrokeFinishTestGate.h"
+#endif
 #include "StrokeFinishWork.h"
 #include "StrokeSampleWork.h"
 #include "WarpFinishWork.h"
@@ -47,7 +49,9 @@ struct FinishPayload final : DeferredReleaseNode
 {
     // Last member destruction keeps the original complete final-work admission charged.
     std::shared_ptr<SharedPublicationMemory> memory;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<StrokeFinishTestGate> gate;
+#endif
     // Last member destruction: the complete Clone charge survives every CPU draft/result source borrow.
     std::unique_ptr<CloneReadbackState, CloneReadbackState::Retire> clone;
     std::optional<StrokeFinishInput> input;
@@ -114,14 +118,18 @@ struct FinishPayload final : DeferredReleaseNode
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* value) noexcept
         {
-            auto* payload   = static_cast<FinishPayload*>(value);
+            auto* payload = static_cast<FinishPayload*>(value);
+#if defined(ENABLE_TESTS)
             const auto gate = payload->gate;
+#endif
             delete payload;
+#if defined(ENABLE_TESTS)
             if (gate)
             {
                 gate->retiredOffOwner.store(GetCurrentThreadId() != gate->ownerThread);
                 gate->retired.store(true, std::memory_order_release);
             }
+#endif
         };
     }
 };
@@ -285,7 +293,9 @@ public:
                 _payload.reset(std::make_unique<FinishPayload>().release());
                 _payload->bytes  = (std::max)(_retirement, kDeferredReleaseThreshold);
                 _payload->memory = SharedPublicationMemory::CreateForWork();
-                _payload->gate   = _gate;
+#if defined(ENABLE_TESTS)
+                _payload->gate = _gate;
+#endif
                 if (_processingSamples)
                     _payload->emergency = std::make_unique<LiveRetirementCapture>();
                 return {};
@@ -294,8 +304,12 @@ public:
                     return {JobStatus::Failed, E_UNEXPECTED};
                 _payload->warpOpeningResult.emplace(
                     DocumentSession::PrepareWarpOpeningPublication(std::move(*_payload->warpOpeningInput), context.cancellation, {}, _payload->memory));
+#if defined(ENABLE_TESTS)
                 return _payload->warpOpeningResult->prepared ? HoldSampleBoundary(context, StrokeFinishTestGate::SampleBoundary::OpeningPrepared)
                                                              : FailureFor(context.cancellation);
+#else
+                return _payload->warpOpeningResult->prepared ? JobResult{} : FailureFor(context.cancellation);
+#endif
             case WorkerAction::WarpOpeningRetire: return {}; // RetireWorkerStage drops all consumed opening aliases before next exclusive Take.
             case WorkerAction::WarpLiveSample:
             {
@@ -322,17 +336,22 @@ public:
                     preview.transform          = LayerTransform{{0, 0}, {static_cast<double>(draft->Width()), static_cast<double>(draft->Height())}};
                     _payload->previewCandidate = std::make_unique<RecordedDisplayGraph>(_ownerThread);
                 }
+#if defined(ENABLE_TESTS)
                 if (_gate)
                 {
                     _gate->samplesPrepared.fetch_add(1);
                     _gate->samplesOffOwner.fetch_add(GetCurrentThreadId() != _ownerThread ? 1u : 0u);
                 }
                 return HoldSampleBoundary(context, StrokeFinishTestGate::SampleBoundary::Composed);
+#else
+                return {};
+#endif
             }
             case WorkerAction::SamplePrepare:
                 if (! _payload || ! _payload->sampleInput)
                     return {JobStatus::Failed, E_UNEXPECTED};
                 _payload->sampleCoverage = _payload->sampleInput->DraftForWork().PrepareSampleCoverage(context.cancellation);
+#if defined(ENABLE_TESTS)
                 if (_payload->sampleCoverage && _gate)
                 {
                     _gate->samplesPrepared.fetch_add(1);
@@ -340,6 +359,9 @@ public:
                 }
                 return _payload->sampleCoverage ? HoldSampleBoundary(context, StrokeFinishTestGate::SampleBoundary::Prepared)
                                                 : FailureFor(context.cancellation);
+#else
+                return _payload->sampleCoverage ? JobResult{} : FailureFor(context.cancellation);
+#endif
             case WorkerAction::SampleCompose:
             {
                 if (! _payload || ! _payload->sampleInput || ! _payload->sampleCoverage ||
@@ -372,7 +394,11 @@ public:
                     _payload->changedTiles.push_back({tile.rect.x, tile.rect.y, tile.image});
                 }
                 _payload->previewCandidate = std::make_unique<RecordedDisplayGraph>(_ownerThread);
+#if defined(ENABLE_TESTS)
                 return HoldSampleBoundary(context, StrokeFinishTestGate::SampleBoundary::Composed);
+#else
+                return {};
+#endif
             }
             case WorkerAction::SampleRecordPreview:
             {
@@ -388,11 +414,19 @@ public:
                                                                                      _payload->displayCommands,
                                                                                      context.cancellation,
                                                                                      seed);
+#if defined(ENABLE_TESTS)
                 return SUCCEEDED(status) ? HoldSampleBoundary(context, StrokeFinishTestGate::SampleBoundary::PreviewRecorded) : FailureResult(status);
+#else
+                return SUCCEEDED(status) ? JobResult{} : FailureResult(status);
+#endif
             }
             case WorkerAction::SampleRetire:
                 // The draft has returned to its owner; this producer owns only the consumed wrapper and old preview.
+#if defined(ENABLE_TESTS)
                 return HoldSampleBoundary(context, StrokeFinishTestGate::SampleBoundary::ReturningDraft);
+#else
+                return {};
+#endif
             case WorkerAction::WarpPrepare:
             {
                 if (! _payload || ! _payload->warpInput || ! _payload->warpInput->PrepareReplayForWork(_usesGpu, context.cancellation, _payload->memory))
@@ -416,6 +450,7 @@ public:
                     return {JobStatus::Failed, E_UNEXPECTED};
                 _payload->coverage = _warpReplay ? _payload->warpInput->PrepareFinishForWork(context.cancellation)
                                                  : _payload->input->DraftForWork().PrepareFinalCoverage(context.cancellation);
+#if defined(ENABLE_TESTS)
                 if (_payload->coverage && _gate)
                 {
                     _gate->prepares.fetch_add(1);
@@ -435,6 +470,7 @@ public:
                             return *_gate->failureResult;
                     }
                 }
+#endif
                 return _payload->coverage ? JobResult{} : FailureFor(context.cancellation);
             }
             case WorkerAction::RecordCoverage:
@@ -501,7 +537,11 @@ public:
                 if (_payload->result->status != StrokeFinishStatus::Ready && _payload->result->status != StrokeFinishStatus::Unchanged)
                     return {JobStatus::Failed,
                             _payload->result->status == StrokeFinishStatus::TooLarge ? HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) : E_INVALIDARG};
+#if defined(ENABLE_TESTS)
                 return _warpLive ? HoldSampleBoundary(context, StrokeFinishTestGate::SampleBoundary::FinalComposed) : JobResult{};
+#else
+                return {};
+#endif
             case WorkerAction::PrepareDisplay:
             {
                 auto* publication = Publication();
@@ -594,11 +634,13 @@ public:
         if (_phase == Phase::Quarantined && result.status == JobStatus::Cancelled)
         {
             _cancellationAcknowledged = true;
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->cancellationAcknowledgements.fetch_add(1);
                 (void)SetEvent(_gate->cancelled.get());
             }
+#endif
         }
         if (_workerAction == WorkerAction::RecordDisplay || _workerAction == WorkerAction::SampleRecordPreview)
             _displayRecordingJoined = true;
@@ -845,10 +887,11 @@ public:
                 _workerAction = WorkerAction::AwaitAck;
                 _owner._jobs.NotifyOwnerWork();
                 return true;
-            case Phase::SampleRetired:
-                _sampleInFlight = false;
+            case Phase::SampleRetired: _sampleInFlight = false;
+#if defined(ENABLE_TESTS)
                 if (_gate)
                     _gate->samplesAcknowledged.fetch_add(1, std::memory_order_release);
+#endif
                 if (_finalAfterSample)
                     return _warpLive ? CaptureWarpFinalOwner() : CaptureFinalOwner();
                 return AwaitInputOwner();
@@ -1111,12 +1154,14 @@ public:
                     _terminal       = true;
                     _terminalResult = {JobStatus::Failed, result};
                 }
+#if defined(ENABLE_TESTS)
                 if (_gate)
                 {
                     _gate->lastRetirementRefusal.store(result);
                     _gate->quarantines.fetch_add(1);
                     (void)SetEvent(_gate->quarantined.get());
                 }
+#endif
                 return;
             }
             _queuePending = true;
@@ -1389,12 +1434,14 @@ private:
             return ScheduleWorkerOwner(Phase::SampleRetired, WorkerAction::SampleRetire);
         _payload->previewPrevious = std::move(_payload->previewCurrent);
         _payload->previewCurrent  = std::move(_payload->previewCandidate);
+#if defined(ENABLE_TESTS)
         if (_gate)
         {
             _gate->previewsPublished.fetch_add(1);
             if (_payload->previewPrevious)
                 _gate->previewsReplaced.fetch_add(1);
         }
+#endif
         _owner._acknowledgedStrokePreview = _payload->previewCurrent.get();
         _owner.InvalidateFrame();
         _owner.SyncBrushCursor();
@@ -1670,6 +1717,7 @@ private:
     {
         return status == E_ABORT ? JobResult{JobStatus::Cancelled, status} : FAILED(status) ? JobResult{JobStatus::Failed, status} : JobResult{};
     }
+#if defined(ENABLE_TESTS)
     JobResult HoldSampleBoundary(JobContext& context, StrokeFinishTestGate::SampleBoundary boundary) noexcept
     {
         if (! _gate || _gate->holdSample != boundary || _gate->samplesPrepared.load(std::memory_order_acquire) != _gate->holdSampleNumber)
@@ -1687,6 +1735,7 @@ private:
             return {JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         return _gate->failureResult.value_or(JobResult{});
     }
+#endif
     bool PrepareDisplayOwner(PreparedStrokeFinish& publication) noexcept
     {
         const auto* final = publication.FinalDocument();
@@ -1847,9 +1896,11 @@ private:
     const std::uint64_t _hostOpening;
     std::uint64_t _sessionOpening;
     const std::uint64_t _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<StrokeFinishTestGate> _gate = _owner._strokeFinishTestGate;
-    const DWORD _ownerThread                          = GetCurrentThreadId();
-    const std::uint64_t _documentSerial               = _owner._session.DocumentSerial();
+#endif
+    const DWORD _ownerThread            = GetCurrentThreadId();
+    const std::uint64_t _documentSerial = _owner._session.DocumentSerial();
     std::uint64_t _cpuBytes;
     std::uint64_t _quarantineGeneration               = 0;
     GpuCapabilities::CompletionRoute _quarantineRoute = GpuCapabilities::CompletionRoute::None;

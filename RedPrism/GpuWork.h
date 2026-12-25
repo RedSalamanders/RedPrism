@@ -143,8 +143,12 @@ public:
     GpuWorkQueue(const GpuWorkQueue&)            = delete;
     GpuWorkQueue& operator=(const GpuWorkQueue&) = delete;
     [[nodiscard]] HRESULT Initialize(JobScheduler& scheduler, OwnerWorkMultiplexer* routes = nullptr) noexcept;
+#if defined(ENABLE_TESTS)
     // The test override exercises the supported event fallback even when this device also supports fences.
     [[nodiscard]] HRESULT Bind(ID3D11Device* device, ID3D11DeviceContext* context, bool forceEventForTest = false) noexcept;
+#else
+    [[nodiscard]] HRESULT Bind(ID3D11Device* device, ID3D11DeviceContext* context) noexcept;
+#endif
     // Owner thread. The source and request are retained without waiting; box is a BGRA8 mip-0 region of at
     // most 2048 squared. Larger callers traverse tiles under their original job reservation.
     [[nodiscard]] HRESULT EnqueueReadback(ID3D11Texture2D* source, const D3D11_BOX& box, JobTicket ticket, GpuReadbackReceiver& receiver) noexcept;
@@ -194,6 +198,7 @@ public:
     [[nodiscard]] std::size_t LentCount() const noexcept;
     [[nodiscard]] std::uint64_t DeviceGeneration() const noexcept;
     [[nodiscard]] GpuCapabilities::CompletionRoute CompletionRoute() const noexcept;
+#if defined(ENABLE_TESTS)
     // Inject only failed nonblocking maps; the following successful map always uses the real context.
     void SetMapBusyForTest(unsigned int attempts, unsigned int afterSuccessfulMaps = 0) noexcept;
     [[nodiscard]] unsigned int MapAttemptsForTest() const noexcept;
@@ -207,6 +212,7 @@ public:
     // Refuse before signaling an actual recorded copy/producer. No completion callback or event is fabricated.
     // Failed copies retain the original request until a real original-context retirement event or joined close.
     void SetCopyCompletionRefusalsForTest(HRESULT error, unsigned int attempts) noexcept;
+#endif
     [[nodiscard]] GpuReadbackStatistics Statistics() const noexcept;
 
 private:

@@ -1,6 +1,8 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.CloneReadbackTestGate.h"
+#endif
 #include "Selection.h"
 
 #include <algorithm>
@@ -23,9 +25,12 @@ public:
           _stamp(stamp),
           _opening(opening),
           _authority(authority),
-          _bytes(bytes),
+          _bytes(bytes)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._cloneReadbackTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
 
@@ -41,6 +46,7 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload->composite.HasStorage())
             return {JobStatus::Failed, E_OUTOFMEMORY};
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->holdAfterCopy)
         {
             _gate->visits.fetch_add(1);
@@ -52,6 +58,7 @@ public:
                 return {JobStatus::Cancelled};
             return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         }
+#endif
         return {};
     }
 
@@ -61,13 +68,17 @@ public:
             return false;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate && _gate->throwCaptureFailure)
                 throw std::bad_alloc{};
+#endif
             _payload.reset(std::make_unique<CloneReadbackState>().release());
-            _payload->bytes         = (std::max)(_bytes, kDeferredReleaseThreshold);
-            _payload->opening       = _opening;
-            _payload->gate          = _gate;
-            _payload->ownerThread   = _ownerThread;
+            _payload->bytes   = (std::max)(_bytes, kDeferredReleaseThreshold);
+            _payload->opening = _opening;
+#if defined(ENABLE_TESTS)
+            _payload->gate        = _gate;
+            _payload->ownerThread = _ownerThread;
+#endif
             _payload->document      = _owner._session.Document().value();
             const ImageLayer* layer = _owner._session.ActiveLayer();
             if (! layer || layer->isGroup)
@@ -77,8 +88,10 @@ public:
             }
             _payload->image           = layer->asset ? layer->asset->image : Raster{};
             _payload->sourceTransform = _owner._session.DisplayedTransform(*layer);
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->captures.fetch_add(1);
+#endif
             if (_owner._jobs.Resume(ticket))
                 return true;
             _captureError = E_UNEXPECTED;
@@ -109,8 +122,10 @@ public:
             else
             {
                 _owner._canvasCloneSample = std::move(_payload);
+#if defined(ENABLE_TESTS)
                 if (_gate && _gate->observeAdoption)
                     (void)PostThreadMessageW(_ownerThread, CloneReadbackTestGate::kMessage, 2, 0);
+#endif
             }
         }
         _owner._utilityTicket.reset();
@@ -133,8 +148,10 @@ private:
     const std::uint64_t _opening;
     const DocumentReadAuthority _authority;
     const std::uint64_t _bytes;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<CloneReadbackTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     HRESULT _captureError = S_OK;
     std::unique_ptr<CloneReadbackState, CloneReadbackState::Retire> _payload;
 };

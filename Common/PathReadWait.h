@@ -19,8 +19,10 @@ struct PathReadWaitObserver final
     std::int32_t (*fault)(void*, PathReadWaitFault) noexcept = nullptr;
     // Harness-only acknowledgement that the actual wait callback published readiness. Never IO completion.
     void (*signalled)(void*, std::uint64_t readCycle) noexcept = nullptr;
+#if defined(ENABLE_TESTS)
     // Harness-only initial identity; ordinary startup begins at zero.
     std::uint64_t initialReadCycleForTest = 0;
+#endif
 };
 
 class PathReadWaitReceiver
@@ -53,8 +55,10 @@ public:
     // Exact worker joined stage. Readiness cannot Resume a still-running producer.
     [[nodiscard]] bool AwaitRead(JobTicket) noexcept;
     [[nodiscard]] void* EventForWorker() const noexcept;
+#if defined(ENABLE_TESTS)
     // Owner harness observation only; never IO completion or continuation authority.
     [[nodiscard]] std::uint64_t ReadCycleForTest() const noexcept;
+#endif
     [[nodiscard]] bool HasPending() const noexcept override;
     [[nodiscard]] bool HasReady() const noexcept override;
     void Pump() noexcept override;

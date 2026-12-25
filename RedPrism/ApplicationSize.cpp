@@ -1,6 +1,8 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include "CanvasSize.h"
 #include "ChromeHost.h"

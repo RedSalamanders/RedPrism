@@ -1,7 +1,9 @@
 #include "Application.h"
 #include "ChromeHost.h"
 #include "InverseSelectionWork.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.SelectionCommandTestGate.h"
+#endif
 #include "SelectionOutlineWork.h"
 #include "SharedPublicationMemory.h"
 #include "resource.h"
@@ -32,13 +34,16 @@ struct InverseSelectionPayload final : DeferredReleaseNode
     PreparedSelectionOutline outline;
     std::uint64_t outlineBytes = 0;
     std::vector<CanvasOverlay::OutlineLoop> retiredReferenceOutline;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<SelectionCommandTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     InverseSelectionPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<InverseSelectionPayload> owned(static_cast<InverseSelectionPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~InverseSelectionPayload()
     {
         if (gate)
@@ -47,6 +52,7 @@ struct InverseSelectionPayload final : DeferredReleaseNode
             gate->retired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -82,9 +88,12 @@ public:
           _stamp(stamp),
           _retirement(retirement),
           _outlineLimit(outlineLimit),
-          _authority(owner._session.CaptureHistoryRestoreAuthority()),
+          _authority(owner._session.CaptureHistoryRestoreAuthority())
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._inverseSelectionTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -93,22 +102,26 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
         {
-            auto payload         = std::make_unique<InverseSelectionPayload>();
-            payload->temporary   = SharedPublicationMemory::CreateForWork();
-            payload->output      = SharedPublicationMemory::CreateForWork();
-            payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            auto payload       = std::make_unique<InverseSelectionPayload>();
+            payload->temporary = SharedPublicationMemory::CreateForWork();
+            payload->output    = SharedPublicationMemory::CreateForWork();
+            payload->bytes     = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             payload->gate        = _gate;
             payload->ownerThread = _ownerThread;
+#endif
             _payload.reset(payload.release());
             return {}; // Complete admission and worker allocation precede immutable owner capture.
         }
         if (_refreshResidency)
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 if (_gate->throwResidencyRefresh)
                     throw std::bad_alloc{};
             }
+#endif
             if (! _payload->publication || ! _payload->publication->RefreshHistoryResidency(context.cancellation))
                 return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{JobStatus::Failed, E_OUTOFMEMORY};
             _refreshResidency = false;
@@ -117,6 +130,7 @@ public:
         if (! _payload->input)
             return {JobStatus::Failed, E_UNEXPECTED};
         DocumentHistory::PrepareObserver observer;
+#if defined(ENABLE_TESTS)
         if (_gate)
             observer = {[](void* raw, DocumentHistory::PrepareStage stage)
             {
@@ -149,6 +163,7 @@ public:
                 DocumentSession::PrepareInverseSelectionPublication(std::move(*_payload->input), context.cancellation, observer, _payload->output, &diagnostic);
         }
         else
+#endif
         {
             _payload->publication =
                 DocumentSession::PrepareInverseSelectionPublication(std::move(*_payload->input), context.cancellation, observer, _payload->output);
@@ -169,6 +184,7 @@ public:
                 return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{JobStatus::Failed, E_OUTOFMEMORY};
             _payload->outlineBytes = outline->DeclaredOutputBytes();
             _payload->outline      = std::move(*outline);
+#if defined(ENABLE_TESTS)
             if (_gate && _gate->observeInverseOutputLifetime)
             {
                 _gate->inverseOutlineOwner = _payload->outline.WeakStorageForTest();
@@ -177,7 +193,9 @@ public:
                 _gate->inversePointBuffer.store(points.empty() ? nullptr : points.front().data());
                 _gate->inverseOutlinePreparedOffOwner.store(GetCurrentThreadId() != _ownerThread);
             }
+#endif
         }
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->lateResidencySource.HasStorage())
         {
             if (! _gate->lateResidencySource.Data())
@@ -195,6 +213,7 @@ public:
                 return {JobStatus::Cancelled};
             return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         }
+#endif
         return {};
     }
     bool DeferRetirement(JobResult, JobTicket original) noexcept override
@@ -221,6 +240,7 @@ public:
             // Both Refresh and Busy resume the original worker, as the settled selection command does.
             {
                 _refreshResidency = true;
+#if defined(ENABLE_TESTS)
                 if (_gate)
                 {
                     _gate->residencyRefreshes.fetch_add(1);
@@ -232,6 +252,10 @@ public:
                         (void)_owner._jobs.Cancel(ticket);
                     return true;
                 }
+#else
+                if (_owner._jobs.Resume(ticket))
+                    return true;
+#endif
                 _captureError = E_UNEXPECTED;
             }
             return false;
@@ -239,20 +263,24 @@ public:
         _captureAttempted = true;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->reservationHeld.store(_gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes);
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->input = _owner._session.PrepareInverseSelectionInput();
             if (! _payload->input)
             {
                 _captureError = E_ABORT;
                 return false;
             }
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->captures.fetch_add(1);
+#endif
             if (_owner._jobs.Resume(ticket))
                 return true;
             _captureError = E_UNEXPECTED;
@@ -300,6 +328,7 @@ public:
         _residencyPermit.Reset();
         if (outcome == HostOutcome::Succeeded && _payload && _payload->outline.HasStorage())
             (void)_owner.AdoptPreparedSelectionOutlineOwner(std::move(_payload->outline), _payload->retiredReferenceOutline);
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->observeInverseOutputLifetime && outcome == HostOutcome::Succeeded && _payload && _payload->publication &&
             _payload->publication->OutputAllocationBytes() != 0)
         {
@@ -309,6 +338,7 @@ public:
             _gate->inversePublishedBytes += bytes;
             ++_gate->inversePublishedOutputs;
         }
+#endif
         if (outcome == HostOutcome::Failed)
             _owner._prompts->PostNotice(_owner._window.get(), kNoticeMessage, IDS_ERROR_SELECTION_EDIT);
         _owner._inverseSelectionTicket.reset();
@@ -340,8 +370,10 @@ private:
     const HistoryWorkStamp _stamp;
     const std::uint64_t _retirement, _outlineLimit;
     const HistoryRestoreAuthority _authority;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<SelectionCommandTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<InverseSelectionPayload, RetireInverseSelectionPayload> _payload;
     DocumentHistory::ResidencyPermit _residencyPermit;
     JobTicket _ticket;
@@ -382,8 +414,10 @@ HRESULT Application::StartInverseSelection() noexcept
     HRESULT result;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_inverseSelectionTestGate)
             _inverseSelectionTestGate->reservationBytes = memory;
+#endif
         std::unique_ptr<Job> job = std::make_unique<InverseSelectionJob>(*this, *_inverseSelectionStamp, retirement, *outline);
         JobTicket ticket;
         result = static_cast<HRESULT>(_jobs.Submit(job,

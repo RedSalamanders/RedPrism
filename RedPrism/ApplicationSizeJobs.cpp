@@ -3,8 +3,10 @@
 #include "ChromeHost.h"
 #include "DocumentSizeHistory.h"
 #include "FinalPublicationWork.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.SizingWorkTestGate.h"
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 #include "UiBenchmark.h"
 #include "resource.h"
 
@@ -36,13 +38,16 @@ struct SizingPayload final : DeferredReleaseNode
     std::optional<Guid> active;
     CanvasDocument result;
     std::optional<PreparedDocumentSize> publication;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<SizingWorkTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     SizingPayload()
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<SizingPayload> owned(static_cast<SizingPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~SizingPayload()
     {
         if (gate)
@@ -51,6 +56,7 @@ struct SizingPayload final : DeferredReleaseNode
             gate->payloadRetired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -88,7 +94,9 @@ public:
           _generation(owner._session.Generation()),
           _sourceAuthority(owner._session.CaptureDocumentReadAuthority()),
           _retirement(retirement),
+#if defined(ENABLE_TESTS)
           _gate(owner._sizingWorkTestGate),
+#endif
           _ownerThread(GetCurrentThreadId()),
           _initialMemory(initialMemory),
           _outputMemory(outputMemory),
@@ -105,23 +113,28 @@ public:
         {
             // Allocate only after original admission, on its first worker. The next successful
             // acknowledgement captures source/token/history into this already constructed payload.
-            auto owned         = std::make_unique<SizingPayload>();
-            owned->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            auto owned   = std::make_unique<SizingPayload>();
+            owned->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             owned->gate        = _gate;
             owned->ownerThread = _ownerThread;
+#endif
             if (_finalDisplay)
             {
                 owned->finalMemory     = SharedPublicationMemory::CreateForWork(_outputMemory);
                 owned->temporaryMemory = SharedPublicationMemory::CreateForWork(_initialMemory);
                 _retirementMemory      = owned->temporaryMemory;
             }
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->payloadAllocatedOffOwner.store(GetCurrentThreadId() != _ownerThread);
+#endif
             _payload.reset(owned.release());
             return {};
         }
         if (! _captured || ! _payload->source || ! _payload->token)
             return {JobStatus::Failed, E_UNEXPECTED};
+#if defined(ENABLE_TESTS)
         if (_gate && ! _gate->afterPreparation)
         {
             const auto result = PassGate(context);
@@ -130,6 +143,7 @@ public:
         }
         if (_gate && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         _status = std::visit(
             [&](const auto& options)
         {
@@ -140,10 +154,13 @@ public:
                 return ResizeImage(_payload->source.value(), options, _payload->result, context.cancellation, _payload->finalMemory);
         },
             _options);
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->status)
             _status = _gate->status.value();
+#endif
         if (_status == ResizeStatus::Ok)
         {
+#if defined(ENABLE_TESTS)
             const DocumentHistory::PrepareObserver observer{[](void* context, DocumentHistory::PrepareStage stage)
             {
                 auto* gate = static_cast<SizingWorkTestGate*>(context);
@@ -154,6 +171,7 @@ public:
                 }
             },
                                                             _gate.get()};
+#endif
             _payload->publication = PrepareDocumentSizePublication(_payload->source,
                                                                    _payload->active,
                                                                    _payload->token.value(),
@@ -161,17 +179,23 @@ public:
                                                                    std::move(_payload->result),
                                                                    std::holds_alternative<CanvasSizeOptions>(_options) ? L"Canvas Size" : L"Image Size",
                                                                    context.cancellation,
+#if defined(ENABLE_TESTS)
                                                                    _gate ? observer : DocumentHistory::PrepareObserver{},
+#else
+                                                                   DocumentHistory::PrepareObserver{},
+#endif
                                                                    _payload->finalMemory);
             if (! _payload->publication)
                 _status = context.cancellation.IsCancelled() ? ResizeStatus::Cancelled : ResizeStatus::Invalid;
         }
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->afterPreparation)
         {
             const auto result = PassGate(context);
             if (result.status != JobStatus::Finished)
                 return result;
         }
+#endif
         if (! context.cancellation.IsCancelled() && _finalDisplay && _status == ResizeStatus::Ok)
         {
             if (! _payload->publication)
@@ -197,8 +221,10 @@ public:
             {
                 const std::unique_ptr<SizingPayload> retired(_payload.release());
             }
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->failureRetiredByOriginalWorker.store(true);
+#endif
         }
     }
     bool DeferRetirement(JobResult result, JobTicket ticket) noexcept override
@@ -217,12 +243,14 @@ public:
             return false;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captureReservationHeld.store(_gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes);
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->token   = _owner._session.CaptureJobToken();
             _payload->source  = _owner._session.Document();
             _payload->active  = _owner._session.ActiveLayerID();
@@ -357,8 +385,10 @@ private:
         {
             auto& parent         = *static_cast<SizingJob*>(raw);
             parent._finalWaiting = waiting;
+#if defined(ENABLE_TESTS)
             if (parent._gate)
                 parent._gate->finalWaitingForDisplay.store(waiting);
+#endif
         };
         callbacks.appliedOwner = [](void* raw) noexcept
         {
@@ -392,6 +422,7 @@ private:
                                                                           0,
                                                                           0});
     }
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         _gate->workerSlot.store(_original.slot);
@@ -408,6 +439,7 @@ private:
             return {JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         return _gate->result;
     }
+#endif
     Application& _owner; // owner callbacks only; workers read captured payload values
     const HistoryWorkStamp _stamp;
     const std::variant<CanvasSizeOptions, ImageSizeOptions> _options;
@@ -417,7 +449,9 @@ private:
     // It still detects restore/session replacement when a failed worker already destroyed its token.
     const std::optional<DocumentReadAuthority> _sourceAuthority;
     const std::uint64_t _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<SizingWorkTestGate> _gate;
+#endif
     const DWORD _ownerThread;
     std::unique_ptr<SizingPayload, RetireSizingPayload> _payload;
     const std::uint64_t _initialMemory, _outputMemory;
@@ -473,8 +507,10 @@ HRESULT Application::StartSizing(std::variant<CanvasSizeOptions, ImageSizeOption
                 if (! add(outputMemory, 2 * SharedPublicationMemory::OwnershipAllowance() + 32768) || ! add(memory, outputMemory) || ! add(memory, retirement))
                     throw std::bad_alloc{}; // Entire admission fails through the stamp-cleanup boundary below.
             }
+#if defined(ENABLE_TESTS)
             if (_sizingWorkTestGate)
                 _sizingWorkTestGate->reservationBytes = memory;
+#endif
             std::unique_ptr<Job> job =
                 std::make_unique<SizingJob>(*this, _sizingStamp.value(), std::move(options), retirement, memory, outputMemory, finalDisplay);
             JobTicket ticket;

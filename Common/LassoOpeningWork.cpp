@@ -292,6 +292,7 @@ void DocumentSession::InvalidateLassoPendingIntents() noexcept
     _lassoClosedHistory.reset();
 }
 
+#if defined(ENABLE_TESTS)
 bool DocumentSession::SetLassoOpeningCountersForTest(std::uint64_t opening, std::uint64_t intent) noexcept
 {
     if (_lassoDraft || _lassoOpeningPendingSerial || _lassoFinishPendingSerial || _lassoClosedRevision || opening < _lassoOpening ||
@@ -301,6 +302,7 @@ bool DocumentSession::SetLassoOpeningCountersForTest(std::uint64_t opening, std:
     _lassoOpeningIntentSerial = intent;
     return true;
 }
+#endif
 
 std::optional<LassoIntent> DocumentSession::CaptureLassoIntent(const LassoOpeningInput& input) const noexcept
 {

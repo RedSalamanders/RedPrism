@@ -3,7 +3,9 @@
 #include "ChromeHost.h"
 #include "PreparedLayerRows.h"
 #include "Resources.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.LayerRowsTestGate.h"
+#endif
 #include "resource.h"
 
 #include <exception>
@@ -23,6 +25,7 @@ struct RowsInput final : DeferredReleaseNode
     std::wstring pattern;
     std::shared_ptr<PreparedLayerRows> rows;
     std::shared_ptr<const PreparedLayerRows> previousRows;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<LayerRowsTestGate> gate;
     DWORD ownerThread = 0;
     RowsInput() noexcept
@@ -40,6 +43,12 @@ struct RowsInput final : DeferredReleaseNode
             }
         };
     }
+#else
+    RowsInput() noexcept
+    {
+        destroy = [](DeferredReleaseNode* node) noexcept { delete static_cast<RowsInput*>(node); };
+    }
+#endif
 };
 #pragma warning(pop)
 struct RetireRowsInput final
@@ -180,9 +189,12 @@ public:
         : _owner(owner),
           _key(key),
           _admission(admission),
-          _ownershipAllowance(ownershipAllowance),
+          _ownershipAllowance(ownershipAllowance)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._layerRowsTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
 
@@ -202,10 +214,13 @@ public:
         {
             // The complete original reservation precedes this first worker. Construct its source/row
             // holder here; the successful acknowledgement only captures into an existing allocation.
+#if defined(ENABLE_TESTS)
             if (_gate && _gate->throwAllocate)
                 throw std::bad_alloc{};
-            auto input         = std::make_unique<RowsInput>();
-            input->bytes       = _admission.Bytes() + sizeof(RowsInput);
+#endif
+            auto input   = std::make_unique<RowsInput>();
+            input->bytes = _admission.Bytes() + sizeof(RowsInput);
+#if defined(ENABLE_TESTS)
             input->gate        = _gate;
             input->ownerThread = _ownerThread;
             if (_gate)
@@ -214,11 +229,13 @@ public:
                 _gate->allocationReserved.store(context.reservedMemoryBytes >= (_admission.Bytes() + sizeof(RowsInput)));
                 _gate->allocated.store(true);
             }
+#endif
             _input.reset(input.release());
             return {};
         }
         if (! _captured)
             return {JobStatus::Failed, E_UNEXPECTED};
+#if defined(ENABLE_TESTS)
         if (_gate)
         {
             _gate->preparations.fetch_add(1);
@@ -231,16 +248,19 @@ public:
                     return held;
             }
         }
+#endif
         auto rows =
             LayerRowsWork::Prepare(std::move(_input->source), std::move(_input->collapsed), std::move(_input->pattern), _admission, context.cancellation);
         _input->rows =
             PreparedLayerRows::Create(std::move(rows), _admission.Bytes() + _ownershipAllowance, _key.documentSerial, _firstItemId, _input->previousRows.get());
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->holdAfterPrepare)
         {
             const auto held = HoldForTest(context);
             if (held.status != JobStatus::Finished)
                 return held;
         }
+#endif
         return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : _input->rows ? JobResult{} : JobResult{JobStatus::Failed, E_FAIL};
     }
 
@@ -251,6 +271,7 @@ public:
             return false;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captureReserved.store(_owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes);
@@ -258,6 +279,7 @@ public:
                     throw std::bad_alloc{};
                 _gate->captures.fetch_add(1);
             }
+#endif
             _input->source = std::as_const(_owner._session).Document().value();
             // This small shared capture preserves its existing original charge. The worker copies only IDs,
             // then retires this reference with RowsInput; the new cache never owns a chain of old epochs.
@@ -296,8 +318,10 @@ public:
                 _owner._preparedLayerRows     = std::move(_input->rows);
                 _owner._layerRowsCacheTicket  = _ticket;
                 _owner._layerRowsPublishedKey = _key;
+#if defined(ENABLE_TESTS)
                 if (_gate)
                     _gate->publications.fetch_add(1);
+#endif
                 _input->bytes = sizeof(RowsInput) + 64 * 1024; // Source/rows moved to the separately charged cache.
                 _owner.SyncPreparedLayerRows();                // Swap borrowing before any old rows lose their final owner.
                 previous.reset();
@@ -316,6 +340,7 @@ public:
     }
 
 private:
+#if defined(ENABLE_TESTS)
     [[nodiscard]] JobResult HoldForTest(JobContext& context) noexcept
     {
         if (! _gate || ! _gate->hold)
@@ -328,6 +353,7 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? JobResult{} : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     [[nodiscard]] bool Current() const noexcept
     {
         return ! _owner._shutdownStarted && _owner._preparedLayerRowsEnabled && _key.collapseRevision != 0 && _owner.CurrentLayerRowsKey() == _key;
@@ -341,8 +367,10 @@ private:
     std::uint64_t _firstItemId = 0;
     bool _captured             = false;
     HRESULT _captureError      = S_OK;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<LayerRowsTestGate> _gate;
     const DWORD _ownerThread;
+#endif
 };
 #pragma warning(pop)
 

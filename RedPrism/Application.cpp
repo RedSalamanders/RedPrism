@@ -1,14 +1,20 @@
 #include "Application.h"
 
 #include "MonitorDiagnostics.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ViewportFixture.h"
+#endif
 #include <DxUi/Failure.h>
 
 #include "DocumentDraft.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ApplicationProcessingTestProbe.h"
 #include "Runtime.Tests.ApplicationShutdownTestProbe.h"
+#endif
 #include "SelectionCommandWork.h"
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include "PipelineTrace.h"
 
@@ -214,15 +220,20 @@ HRESULT Application::InitializeProcessing() noexcept
     {
         return E_FAIL;
     }
-    _jobQpcFrequency      = static_cast<std::uint64_t>(frequency.QuadPart);
+    _jobQpcFrequency = static_cast<std::uint64_t>(frequency.QuadPart);
+#if defined(ENABLE_TESTS)
     const auto checkpoint = [this](ApplicationProcessingStage stage) noexcept -> HRESULT
     {
         return _processingTestProbe && _processingTestProbe->afterStage
                    ? static_cast<HRESULT>(_processingTestProbe->afterStage(_processingTestProbe->context, stage))
                    : S_OK;
     };
+#define REDPRISM_INIT_CHECKPOINT(stage) RETURN_IF_FAILED(checkpoint(stage))
+#else
+#define REDPRISM_INIT_CHECKPOINT(stage) ((void)0)
+#endif
     RETURN_IF_FAILED(static_cast<HRESULT>(InitializePipelineTrace()));
-    RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::Trace));
+    REDPRISM_INIT_CHECKPOINT(ApplicationProcessingStage::Trace);
 #if defined(ENABLE_TESTS)
     RETURN_IF_FAILED(PrepareUiCancellationObservation());
     RETURN_IF_FAILED(static_cast<HRESULT>(_jobs.Initialize(_processingTestProbe ? _processingTestProbe->workerCount : 0,
@@ -230,44 +241,50 @@ HRESULT Application::InitializeProcessing() noexcept
                                                            _processingTestProbe ? _processingTestProbe->memory : MemorySource{},
                                                            UiCancellationObserver())));
 #else
-    RETURN_IF_FAILED(static_cast<HRESULT>(_jobs.Initialize(_processingTestProbe ? _processingTestProbe->workerCount : 0,
-                                                           {JobNoticeThunk, this},
-                                                           _processingTestProbe ? _processingTestProbe->memory : MemorySource{},
-                                                           {})));
+    RETURN_IF_FAILED(static_cast<HRESULT>(_jobs.Initialize(0, {JobNoticeThunk, this}, MemorySource{}, {})));
 #endif
-    RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::Jobs));
+    REDPRISM_INIT_CHECKPOINT(ApplicationProcessingStage::Jobs);
     if (! _jobs.RegisterOwnerWork(_ownerWork))
         return E_UNEXPECTED;
-    RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::OwnerWork));
+    REDPRISM_INIT_CHECKPOINT(ApplicationProcessingStage::OwnerWork);
     RETURN_IF_FAILED(_gpuWork.Initialize(_jobs, &_ownerWork));
     _gpuWorkInitialized = true;
-    RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::GpuWork));
+    REDPRISM_INIT_CHECKPOINT(ApplicationProcessingStage::GpuWork);
+#if defined(ENABLE_TESTS)
     RETURN_IF_FAILED(
         static_cast<HRESULT>(_retryWait.Initialize(_jobs, _ownerWork, _processingTestProbe ? _processingTestProbe->retryWait : RetryWaitObserver{})));
-    RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::RetryWait));
+#else
+    RETURN_IF_FAILED(static_cast<HRESULT>(_retryWait.Initialize(_jobs, _ownerWork, RetryWaitObserver{})));
+#endif
+    REDPRISM_INIT_CHECKPOINT(ApplicationProcessingStage::RetryWait);
     if (! InitializeHostContinuations())
     {
         return E_UNEXPECTED;
     }
-    RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::Continuations));
+    REDPRISM_INIT_CHECKPOINT(ApplicationProcessingStage::Continuations);
     if (! _jobs.EnableDeferredRelease())
     {
         return E_OUTOFMEMORY;
     }
-    RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::DeferredRelease));
+    REDPRISM_INIT_CHECKPOINT(ApplicationProcessingStage::DeferredRelease);
     if (! _jobs.EnableMemoryRecycling())
     {
         return E_OUTOFMEMORY;
     }
-    RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::Recycling));
+    REDPRISM_INIT_CHECKPOINT(ApplicationProcessingStage::Recycling);
+#if defined(ENABLE_TESTS)
     RETURN_IF_FAILED(
         static_cast<HRESULT>(_pathReadWait.Initialize(_jobs, _ownerWork, _processingTestProbe ? _processingTestProbe->pathReadWait : PathReadWaitObserver{})));
-    RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::NativeRead));
+#else
+    RETURN_IF_FAILED(static_cast<HRESULT>(_pathReadWait.Initialize(_jobs, _ownerWork, PathReadWaitObserver{})));
+#endif
+    REDPRISM_INIT_CHECKPOINT(ApplicationProcessingStage::NativeRead);
     RETURN_IF_FAILED(static_cast<HRESULT>(_utilityReadback.InitializeOwner(_jobs, _ownerWork)));
     _utilityReadbackInitialized = true;
-    RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::UtilityReadback));
+    REDPRISM_INIT_CHECKPOINT(ApplicationProcessingStage::UtilityReadback);
     RETURN_IF_FAILED(InitializeRecordedCommandsOwner());
-    RETURN_IF_FAILED(checkpoint(ApplicationProcessingStage::RecordedCommands));
+    REDPRISM_INIT_CHECKPOINT(ApplicationProcessingStage::RecordedCommands);
+#undef REDPRISM_INIT_CHECKPOINT
     return S_OK;
 }
 
@@ -347,18 +364,22 @@ int Application::Run(int showCommand) noexcept
         OutputDebugStringW(L"History residency subscription failed.\n");
         return 5;
     }
+#if defined(ENABLE_TESTS)
     if (_processingTestProbe && (_processingTestProbe->responsiveSourcesForTest || _processingTestProbe->responsiveSelectionSourcesForTest) &&
         ! InitializeResponsiveSourcesOwner(false, _processingTestProbe->responsiveSelectionSourcesForTest))
         return 5;
+#endif
     // Cursor containment is independently admitted by the compute scheduler. It needs neither prepared GPU
     // display nor stroke activation; every ordinary input path uses its latest-request worker after startup.
     _asyncSelectionCursorEnabled = true;
     // Recorded Hue sampling uses the common admitted utility route already initialized by processing.
     // Its scalar press queues an original host request; no synchronous readback fallback is enabled.
     _hueReadbackEnabled = true;
+#if defined(ENABLE_TESTS)
     if (_processingTestProbe && _processingTestProbe->afterRuntimeSources &&
         FAILED(static_cast<HRESULT>(_processingTestProbe->afterRuntimeSources(_processingTestProbe->context))))
         return 5;
+#endif
 
     if (_startupPaths)
     {
@@ -723,11 +744,20 @@ void Application::ReleaseSurfacesWhileUnseen() noexcept
     const bool unseen = ! CanRenderHostFrame(ReadHostFrameState());
     if (_committedDisplayInitialized)
     {
+#if defined(ENABLE_TESTS)
         _committedDisplay.SetSuspendedOwner(unseen && ! _committedDisplayAllowHiddenForTest);
         _pendingDisplay.SetSuspendedOwner(unseen && ! _committedDisplayAllowHiddenForTest);
+#else
+        _committedDisplay.SetSuspendedOwner(unseen);
+        _pendingDisplay.SetSuspendedOwner(unseen);
+#endif
     }
     if (_selectionOutlineInitialized)
+#if defined(ENABLE_TESTS)
         _selectionOutlineDisplay.SetSuspendedOwner(unseen && ! _selectionOutlineAllowHiddenForTest);
+#else
+        _selectionOutlineDisplay.SetSuspendedOwner(unseen);
+#endif
     if (unseen && _composition.CanvasSurfaceBytes() != 0)
     {
         _composition.ReleaseDocumentSurfaces();
@@ -3976,8 +4006,10 @@ void Application::Shutdown() noexcept
     {
         auto& owner = *static_cast<Application*>(opaque);
         // Producer callbacks and their wrappers have joined; graphics ownership remains here.
+#if defined(ENABLE_TESTS)
         if (auto* probe = owner._shutdownTestProbe; probe && probe->checkJoined)
             probe->checkJoined(probe->checkContext);
+#endif
         // The native callback joined, but its event remains alive through final worker IO acknowledgement.
         owner._pathReadWait.DetachJoinedOwner();
         // Detach engines without CancelBrush's synchronous CPU-graph destruction.
@@ -4007,6 +4039,7 @@ void Application::Shutdown() noexcept
         owner._composition.EndStroke();
         owner._composition.SetAdjustmentPreview(std::nullopt);
         owner._composition.ReleaseDeviceResources();
+#if defined(ENABLE_TESTS)
         if (auto* probe = owner._shutdownTestProbe)
         {
             ++probe->ownerCalls;
@@ -4017,6 +4050,7 @@ void Application::Shutdown() noexcept
             if (probe->checkOwner)
                 probe->checkOwner(probe->checkContext);
         }
+#endif
     },
                  [](void* opaque) noexcept
     {
@@ -4049,6 +4083,7 @@ void Application::Shutdown() noexcept
             owner._uiBenchmark->previousPreview     = {};
         }
 #endif
+#if defined(ENABLE_TESTS)
         if (auto* probe = owner._shutdownTestProbe)
         {
             APTTYPE apartment{};
@@ -4057,16 +4092,13 @@ void Application::Shutdown() noexcept
             probe->offOwner.store(GetCurrentThreadId() != probe->owner);
             probe->draftRetired.store(probe->draft.expired());
             probe->liveDraftRetired.store(probe->liveDraft.expired());
-#if defined(ENABLE_TESTS)
             probe->hostCpuRootsRetired.store(
                 std::holds_alternative<std::monostate>(owner._drag) && ! owner._overlaySelection &&
                 (! owner._uiBenchmark || (owner._uiBenchmark->fixture.layers.empty() && owner._uiBenchmark->imageImportBaseline.layers.empty() &&
                                           ! owner._uiBenchmark->previousImage.HasStorage() && ! owner._uiBenchmark->previousPreview.HasStorage())));
-#else
-            probe->hostCpuRootsRetired.store(std::holds_alternative<std::monostate>(owner._drag) && ! owner._overlaySelection);
-#endif
             probe->workerCalls.fetch_add(1);
         }
+#endif
     },
                  this});
     _pathClassificationTicket.reset();
@@ -4094,10 +4126,12 @@ void Application::Shutdown() noexcept
     {
         if (! _pendingDisplay.CloseAfterWorkersOwner() || ! _committedDisplay.CloseAfterWorkersOwner())
             std::terminate();
-        _pendingDisplayInitialized          = false;
-        _committedDisplayInitialized        = false;
+        _pendingDisplayInitialized   = false;
+        _committedDisplayInitialized = false;
+#if defined(ENABLE_TESTS)
         _committedDisplayAllowHiddenForTest = false;
-        _acknowledgedCommittedDisplay       = nullptr;
+#endif
+        _acknowledgedCommittedDisplay = nullptr;
     }
     if (_recordedCommandsInitialized)
     {
@@ -4391,6 +4425,7 @@ void Application::OnPointer(UINT message, WPARAM wParam, LPARAM lParam) noexcept
     DxUi::PointerEvent event{};
     event.modifiers = GET_KEYSTATE_WPARAM(wParam) | KeyModifiers();
     POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+#if defined(ENABLE_TESTS)
     if (_traceWandForTest)
     {
         const CanvasHole hole = _chrome->HolePixels();
@@ -4406,6 +4441,7 @@ void Application::OnPointer(UINT message, WPARAM wParam, LPARAM lParam) noexcept
                     event.modifiers,
                     inside);
     }
+#endif
     if (message == WM_MOUSEWHEEL)
     {
         POINT screen{point};
@@ -7492,6 +7528,7 @@ void Application::RunMagicWand(Vec2 pixel, SelectionMode mode) noexcept
         ReportHostAdmission(QueueHostInput(HostWandLayerNewInput{pixel, _session.wandSettings, _session.selectionAntialiased, mode, std::move(panel)}));
         return;
     }
+#if defined(ENABLE_TESTS)
     if (_traceWandForTest)
         std::printf("WAND ROUTE point=%.3f,%.3f mode=%u all_layers=%d applicable_history=%d generation=%llu\n",
                     pixel.x,
@@ -7500,13 +7537,16 @@ void Application::RunMagicWand(Vec2 pixel, SelectionMode mode) noexcept
                     _session.wandSettings.sampleAllLayers,
                     _session.CanApplyHistoryRestore(_session.CaptureHistoryRestoreAuthority()),
                     static_cast<unsigned long long>(_session.Generation()));
+#endif
     if (mode <= SelectionMode::Subtract && _session.CanApplyHistoryRestore(_session.CaptureHistoryRestoreAuthority()))
     {
         const auto receipt = _session.wandSettings.sampleAllLayers
                                  ? QueueHostInput(HostWandCompositeNewInput{pixel, _session.wandSettings, _session.selectionAntialiased, mode})
                                  : QueueHostInput(HostWandLayerNewInput{pixel, _session.wandSettings, _session.selectionAntialiased, mode});
+#if defined(ENABLE_TESTS)
         if (_traceWandForTest)
             std::printf("WAND ADMISSION outcome=%u\n", static_cast<unsigned int>(receipt.Read().outcome));
+#endif
         ReportHostAdmission(receipt);
         return;
     }

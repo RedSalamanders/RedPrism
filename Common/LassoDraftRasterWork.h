@@ -42,7 +42,9 @@ public:
     [[nodiscard]] const GridKey& Key() const noexcept;
     [[nodiscard]] std::span<const std::uint8_t> Pixels() const noexcept;
     [[nodiscard]] std::uint64_t DeclaredOutputBytes() const noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] std::weak_ptr<const void> WeakStorageForTest() const noexcept;
+#endif
 
 private:
     struct Storage;

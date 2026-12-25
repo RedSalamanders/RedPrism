@@ -1,8 +1,10 @@
 #include "Application.h"
 #include "HostLassoInput.h"
 #include "LassoOpeningWork.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ApplicationProcessingTestProbe.h"
 #include "Runtime.Tests.LassoWorkTestGate.h"
+#endif
 #include "SharedPublicationMemory.h"
 #include "resource.h"
 
@@ -17,9 +19,10 @@ namespace
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)
-#pragma warning(disable : 4625 4626)
+#pragma warning(disable : 4625 4626 5027)
 struct LassoOpeningPayload final : DeferredReleaseNode
 {
+#if defined(ENABLE_TESTS)
     std::shared_ptr<LassoWorkTestGate> gate;
     std::uint32_t ownerThread = 0;
     ~LassoOpeningPayload()
@@ -30,6 +33,7 @@ struct LassoOpeningPayload final : DeferredReleaseNode
             gate->retired.store(true, std::memory_order_release);
         }
     }
+#endif
 
     std::shared_ptr<SharedPublicationMemory> memory;
     std::optional<LassoOpeningInput> input;
@@ -66,9 +70,12 @@ public:
           _stamp(stamp),
           _opening(opening),
           _blocks(blocks),
-          _declared(declared),
+          _declared(declared)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._processingTestProbe ? owner._processingTestProbe->lassoWork : nullptr),
           _ownerThread(_gate ? GetCurrentThreadId() : 0)
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -81,14 +88,18 @@ public:
             payload->memory = SharedPublicationMemory::CreateForWork(PreparedLassoOpening::MemoryBytes(_blocks));
             if (! payload->memory)
                 return {JobStatus::Failed, E_OUTOFMEMORY};
+#if defined(ENABLE_TESTS)
             payload->gate        = _gate;
             payload->ownerThread = _ownerThread;
+#endif
             _payload.reset(payload.release());
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->openingMemory = _payload->memory;
                 return _gate->Reach(LassoWorkTestGate::Stage::OpeningAllocated, _ownerThread, context);
             }
+#endif
             return {}; // Original complete admission precedes the owner capture.
         }
         if (! _payload->input)
@@ -97,8 +108,10 @@ public:
         _payload->input.reset();
         if (prepared)
             _payload->prepared.emplace(std::move(prepared.value()));
+#if defined(ENABLE_TESTS)
         if (_gate && _payload->prepared)
             return _gate->Reach(LassoWorkTestGate::Stage::OpeningPrepared, _ownerThread, context);
+#endif
         return _payload->prepared                   ? JobResult{}
                : context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled}
                                                     : JobResult{JobStatus::Failed, E_OUTOFMEMORY};
@@ -129,8 +142,10 @@ public:
             return false;
         }
         _payload->input.emplace(std::move(input.value()));
+#if defined(ENABLE_TESTS)
         if (_gate)
             _gate->openingCaptures.fetch_add(1);
+#endif
         _captured = true;
         if (! _owner._jobs.Resume(ticket))
             std::terminate();
@@ -208,8 +223,10 @@ private:
     const std::uint32_t _blocks;
     const std::uint64_t _declared;
     std::unique_ptr<LassoOpeningPayload, RetireLassoOpeningPayload> _payload;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<LassoWorkTestGate> _gate;
     const std::uint32_t _ownerThread;
+#endif
     JobTicket _ticket;
     HRESULT _captureError = S_OK;
     bool _captured        = false;

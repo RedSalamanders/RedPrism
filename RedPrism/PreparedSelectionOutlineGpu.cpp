@@ -112,16 +112,20 @@ HRESULT PreparedSelectionOutlineGpu::CreateOnWorker(PreparedSelectionOutlineRast
         if (pixels.size() != static_cast<std::size_t>(grid.width) * grid.height)
             return _result = E_INVALIDARG;
         const D3D11_SUBRESOURCE_DATA initial{pixels.data(), grid.width, 0};
+#if defined(ENABLE_TESTS)
         if (_resourceCalls == _failureCall)
             return _result = _failureResult;
+#endif
         _result = _device->CreateTexture2D(&description, &initial, _textures[plane].put());
         finishCall();
         if (FAILED(_result))
             return _result;
         if (cancellation.IsCancelled())
             return _result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+#if defined(ENABLE_TESTS)
         if (_resourceCalls == _failureCall)
             return _result = _failureResult;
+#endif
         _result = _device->CreateShaderResourceView(_textures[plane].get(), nullptr, _views[plane].put());
         finishCall();
         if (FAILED(_result))
@@ -205,11 +209,13 @@ bool PreparedSelectionOutlineGpu::CompleteRetirementOwner() noexcept
     if (! IsOwner() || _phase.load(std::memory_order_acquire) != Phase::Retired)
         return false;
     _reservation.ResetOwner();
-    _generation        = 0;
-    _resourceCalls     = 0;
-    _result            = E_PENDING;
-    _failureCall       = 18;
-    _failureResult     = E_FAIL;
+    _generation    = 0;
+    _resourceCalls = 0;
+    _result        = E_PENDING;
+#if defined(ENABLE_TESTS)
+    _failureCall   = 18;
+    _failureResult = E_FAIL;
+#endif
     _concurrentCreates = false;
     _phase.store(Phase::Empty, std::memory_order_release);
     _ownerThread = 0;
@@ -233,6 +239,7 @@ HRESULT PreparedSelectionOutlineGpu::ResultOwner() const noexcept
     return IsOwner() && (phase == Phase::Produced || phase == Phase::Published || phase == Phase::Detached) ? _result : E_PENDING;
 }
 
+#if defined(ENABLE_TESTS)
 bool PreparedSelectionOutlineGpu::RestrictConcurrencyForTest() noexcept
 {
     if (! IsOwner() || _phase.load(std::memory_order_relaxed) != Phase::Captured)
@@ -249,3 +256,4 @@ bool PreparedSelectionOutlineGpu::SetResourceFailureForTest(unsigned int call, H
     _failureResult = error;
     return true;
 }
+#endif

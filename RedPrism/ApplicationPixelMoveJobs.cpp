@@ -3,7 +3,9 @@
 #include "BrushStroke.h"
 #include "ChromeHost.h"
 #include "PreparedRasterPreview.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.PixelMoveWorkTestGate.h"
+#endif
 #include "SharedPublicationMemory.h"
 #include "resource.h"
 
@@ -33,8 +35,10 @@ struct PixelMovePayload final : DeferredReleaseNode
     DocumentHistory::StateView historyState;
     std::optional<PreparedRasterEdit> publication;
     RasterEditPreviewResult preview;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<PixelMoveWorkTestGate> gate;
-    DWORD ownerThread              = 0;
+    DWORD ownerThread = 0;
+#endif
     std::uint64_t preparationBytes = 0;
     std::uint64_t retirementBytes  = 0;
     PixelMovePayload() noexcept
@@ -42,6 +46,7 @@ struct PixelMovePayload final : DeferredReleaseNode
         bytes   = kDeferredReleaseThreshold; // capture/preparation OOM still retires a potentially large graph
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<PixelMovePayload> owned(static_cast<PixelMovePayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~PixelMovePayload()
     {
         if (gate)
@@ -50,6 +55,7 @@ struct PixelMovePayload final : DeferredReleaseNode
             gate->payloadRetired.store(true);
         }
     }
+#endif
     void AccountRetainedGraph()
     {
         // The complete preparation peak bounds private stroke/output storage. Source owners are shared at
@@ -78,8 +84,10 @@ struct PixelMovePayload final : DeferredReleaseNode
             add(input.selection->loops.StorageBytes());
         add(PixelMoveOpeningMemoryBytes(input.pixelMoveOpening));
         bytes = retirementBytes ? (std::max)({retained, retirementBytes, kDeferredReleaseThreshold}) : retained;
+#if defined(ENABLE_TESTS)
         if (gate)
             gate->payloadReleaseRequired.store(bytes >= kDeferredReleaseThreshold);
+#endif
     }
 };
 #pragma warning(pop)
@@ -126,10 +134,12 @@ public:
           _retirementBytes(retirementBytes),
           _preview(preview),
           _commit(commit),
+#if defined(ENABLE_TESTS)
           _gate(owner._pixelMoveWorkTestGate && owner._pixelMoveWorkTestGate->kind == (commit ? PixelMoveWorkTestKind::Commit : PixelMoveWorkTestKind::Preview)
                     ? owner._pixelMoveWorkTestGate
                     : nullptr),
           _ownerThread(GetCurrentThreadId()),
+#endif
           _prepareDisplay(prepareDisplay),
           _ownerIdentity(std::this_thread::get_id())
     {
@@ -140,6 +150,7 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
             return {}; // owner capture follows complete admission, then resumes this same scheduler record
+#if defined(ENABLE_TESTS)
         if (_gate && ! _gate->afterPreparation)
         {
             const auto result = PassGate(context);
@@ -148,6 +159,7 @@ public:
         }
         if (_gate && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         if (_payload->workerTargetCapture)
         {
             // Commits and prepared previews already hold the complete document phase envelope.
@@ -162,6 +174,7 @@ public:
             if (! _commit)
                 _payload->source.reset(); // Drop the extra whole-document owner on the worker after target capture.
             _payload->workerTargetCapture = false;
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 const bool onOwner = GetCurrentThreadId() == _ownerThread;
@@ -170,6 +183,7 @@ public:
                 _gate->capturedImageNameUnits.store(_payload->input.layer.asset->name.size());
                 _gate->capturedMaskNameUnits.store(_payload->input.layer.mask ? _payload->input.layer.mask->asset.name.size() : 0);
             }
+#endif
         }
         _payload->input.progressContext = &context;
         _payload->input.progress        = [](void* value, std::size_t completed, std::size_t total) noexcept
@@ -182,8 +196,10 @@ public:
         if (_commit)
         {
             _payload->committed = RunRasterEdit(_payload->input, context.cancellation);
+#if defined(ENABLE_TESTS)
             if (_gate && _payload->committed.status == RasterEditStatus::Ready && _payload->committed.pixelMoveOpening)
                 (_payload->input.pixelMoveOpening ? _gate->openingReuses : _gate->openingPreparations).fetch_add(1);
+#endif
             if (_payload->committed.status == RasterEditStatus::Ready && _payload->token)
             {
                 _payload->publication = PrepareRasterEditPublication(RasterEditKind::PixelMove,
@@ -203,10 +219,13 @@ public:
         {
             _payload->preview = RunRasterEditPreview(_payload->input, context.cancellation);
             _payload->memory  = _payload->preview.memory;
+#if defined(ENABLE_TESTS)
             if (_gate && _payload->preview.status == RasterEditStatus::Ready && _payload->preview.pixelMoveOpening)
                 (_payload->input.pixelMoveOpening ? _gate->openingReuses : _gate->openingPreparations).fetch_add(1);
+#endif
         }
         _payload->AccountRetainedGraph();
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->status)
         {
             if (_commit)
@@ -220,6 +239,7 @@ public:
             if (result.status != JobStatus::Finished)
                 return result;
         }
+#endif
         return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{};
     }
     bool DeferCompletion(JobResult result, JobTicket ticket) noexcept override
@@ -228,12 +248,14 @@ public:
             return false;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captureReservationHeld = _gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes;
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             const auto* layer = _owner._session.ActiveLayer();
             if (! layer || layer->id != _request.target || _owner._session.IsMaskSelected())
             {
@@ -242,9 +264,11 @@ public:
             }
             auto owned = std::make_unique<PixelMovePayload>();
             _payload.reset(owned.release());
-            _payload->preparedDisplay     = _prepareDisplay;
-            _payload->gate                = _gate;
-            _payload->ownerThread         = _ownerThread;
+            _payload->preparedDisplay = _prepareDisplay;
+#if defined(ENABLE_TESTS)
+            _payload->gate        = _gate;
+            _payload->ownerThread = _ownerThread;
+#endif
             _payload->preparationBytes    = _preparationBytes;
             _payload->retirementBytes     = _retirementBytes;
             _payload->bytes               = (std::max)(_retirementBytes, kDeferredReleaseThreshold);
@@ -257,15 +281,19 @@ public:
             {
                 // This immutable root is included in the pre-capture commit/prepared-preview bound.
                 _payload->source = _owner._session.Document();
+#if defined(ENABLE_TESTS)
                 if (_gate)
                     _gate->rootOnlyCapturedOnOwner = GetCurrentThreadId() == _ownerThread;
+#endif
             }
             else
             {
                 // The unprepared-preview fixture path has no complete document-source envelope yet.
                 input.layer = *layer;
+#if defined(ENABLE_TESTS)
                 if (_gate)
                     _gate->targetCapturesOnOwner.fetch_add(1);
+#endif
             }
             input.selection    = _owner._session.Selection();
             input.canvasWidth  = _owner._session.Document()->width;
@@ -426,6 +454,7 @@ private:
         return pending->sequence == _request.sequence && _owner._pixelMoveCommitStamp == _commit && _owner._historyWork.IsCurrent(_commit.value()) &&
                _owner._activeHostRequest && _owner._activeHostRequest->ordinal == _commit->ordinal && _owner._activeHostRequest->documentSerial == _serial;
     }
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         _gate->visits.fetch_add(1);
@@ -437,6 +466,7 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     Application& _owner;
     const PixelMoveRequest _request;
     const std::uint64_t _serial;
@@ -446,8 +476,10 @@ private:
     const std::uint64_t _retirementBytes;
     const std::optional<PreviewStamp> _preview;
     const std::optional<HistoryWorkStamp> _commit;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<PixelMoveWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     const bool _prepareDisplay;
     const std::thread::id _ownerIdentity;
     JobTicket _original;
@@ -584,9 +616,11 @@ HRESULT Application::SubmitPixelMoveJob(PixelMoveRequest request, std::optional<
     const auto retirement = held + memory * 2;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_pixelMoveWorkTestGate && _pixelMoveWorkTestGate->kind == (commit ? PixelMoveWorkTestKind::Commit : PixelMoveWorkTestKind::Preview) &&
             _pixelMoveWorkTestGate->throwAdmissionFailure)
             throw std::bad_alloc{};
+#endif
         std::unique_ptr<Job> job = std::make_unique<PixelMoveJob>(
             *this, request, _session.DocumentSerial(), _session.Generation(), limit, preparation, preview, commit, retirement, prepareDisplay);
         JobTicket ticket;
@@ -600,8 +634,10 @@ HRESULT Application::SubmitPixelMoveJob(PixelMoveRequest request, std::optional<
                 _pixelMoveCommitTicket = ticket;
             else
                 _pixelMovePreviewTicket = ticket;
+#if defined(ENABLE_TESTS)
             if (_pixelMoveWorkTestGate && _pixelMoveWorkTestGate->kind == (commit ? PixelMoveWorkTestKind::Commit : PixelMoveWorkTestKind::Preview))
                 _pixelMoveWorkTestGate->reservationBytes = memory;
+#endif
         }
         return result;
     }

@@ -111,16 +111,20 @@ HRESULT PreparedLassoDraftGpu::CreateOnWorker(PreparedLassoDraftRaster raster, C
         if (pixels.size() != static_cast<std::size_t>(grid.width) * grid.height * 4)
             return _result = E_INVALIDARG;
         const D3D11_SUBRESOURCE_DATA initial{pixels.data(), grid.width * 4, 0};
+#if defined(ENABLE_TESTS)
         if (_resourceCalls == _failureCall)
             return _result = _failureResult;
+#endif
         _result = _device->CreateTexture2D(&description, &initial, _texture.put());
         finishCall();
         if (FAILED(_result))
             return _result;
         if (cancellation.IsCancelled())
             return _result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+#if defined(ENABLE_TESTS)
         if (_resourceCalls == _failureCall)
             return _result = _failureResult;
+#endif
         _result = _device->CreateShaderResourceView(_texture.get(), nullptr, _view.put());
         finishCall();
         if (FAILED(_result))
@@ -204,11 +208,13 @@ bool PreparedLassoDraftGpu::CompleteRetirementOwner() noexcept
     if (! IsOwner() || _phase.load(std::memory_order_acquire) != Phase::Retired)
         return false;
     _reservation.ResetOwner();
-    _generation        = 0;
-    _resourceCalls     = 0;
-    _result            = E_PENDING;
-    _failureCall       = 2;
-    _failureResult     = E_FAIL;
+    _generation    = 0;
+    _resourceCalls = 0;
+    _result        = E_PENDING;
+#if defined(ENABLE_TESTS)
+    _failureCall   = 2;
+    _failureResult = E_FAIL;
+#endif
     _concurrentCreates = false;
     _phase.store(Phase::Empty, std::memory_order_release);
     _ownerThread = 0;
@@ -232,6 +238,7 @@ HRESULT PreparedLassoDraftGpu::ResultOwner() const noexcept
     return IsOwner() && (phase == Phase::Produced || phase == Phase::Published || phase == Phase::Detached) ? _result : E_PENDING;
 }
 
+#if defined(ENABLE_TESTS)
 bool PreparedLassoDraftGpu::RestrictConcurrencyForTest() noexcept
 {
     if (! IsOwner() || _phase.load(std::memory_order_relaxed) != Phase::Captured)
@@ -248,3 +255,4 @@ bool PreparedLassoDraftGpu::SetResourceFailureForTest(unsigned int call, HRESULT
     _failureResult = error;
     return true;
 }
+#endif

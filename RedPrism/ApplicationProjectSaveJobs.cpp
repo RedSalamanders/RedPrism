@@ -3,8 +3,10 @@
 #include "ChromeHost.h"
 #include "ProjectSaveWork.h"
 #include "ProjectStore.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.LayerMetadataTestGate.h"
 #include "Runtime.Tests.ProjectSaveTestGate.h"
+#endif
 #include "WorkerWriteCompletion.h"
 #include "resource.h"
 
@@ -45,9 +47,12 @@ public:
           _target(std::move(target)),
           _acceptedArchiveShape(acceptedArchiveShape),
           _acceptedFolder(acceptedFolder),
-          _write(std::move(write)),
+          _write(std::move(write))
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._projectSaveTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
 
@@ -58,6 +63,7 @@ public:
             return {JobStatus::Cancelled};
         for (const auto& layer : _document.layers)
             _assets += static_cast<unsigned int>(layer.asset.has_value()) + static_cast<unsigned int>(layer.mask.has_value());
+#if defined(ENABLE_TESTS)
         if (_gate && ! _gate->traceOnly && ! _gate->afterPublication)
         {
             const auto result = PassGate(context);
@@ -66,6 +72,7 @@ public:
         }
         if (_gate && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         if (context.cancellation.IsCancelled())
             return {JobStatus::Cancelled};
         if (_acceptedArchiveShape)
@@ -80,14 +87,21 @@ public:
         {
             ProjectSaveJob& job;
             JobContext& context;
+#if defined(ENABLE_TESTS)
             wil::unique_hfile recoveryReader;
+#endif
         }
 #pragma warning(pop)
+#if defined(ENABLE_TESTS)
         progress{*this, context, {}};
+#else
+        progress{*this, context};
+#endif
         const ProjectIoObserver observer{[](void* state, ProjectIoStage stage, unsigned int value) noexcept
         {
             auto& stateValue = *static_cast<Progress*>(state);
             auto& job        = stateValue.job;
+#if defined(ENABLE_TESTS)
             if (job._gate)
             {
                 auto& trace = *job._gate;
@@ -96,6 +110,9 @@ public:
                 else
                     trace.traceTruncated = true;
             }
+#else
+            (void)value;
+#endif
             if (stage == ProjectIoStage::Published)
             {
                 // Independent external truth survives a generic Cancelled/Failed
@@ -112,6 +129,7 @@ public:
         },
                                          &progress};
         ProjectSaveFaultPolicy faultPolicy;
+#if defined(ENABLE_TESTS)
         if (_gate && (_gate->faultStageForTest != ProjectSaveFaultStage::Count || _gate->holdRecoveryReaderForTest || _gate->createAssetCollisionForTest))
         {
             faultPolicy = {[](void* raw, ProjectSaveFaultStage stage) noexcept -> std::uint32_t
@@ -202,6 +220,7 @@ public:
             },
                            &progress};
         }
+#endif
         _status = SaveProject(_target.path.c_str(),
                               _document,
                               _active,
@@ -213,6 +232,7 @@ public:
                               &_publishedArchiveVersion,
                               ! _archive ? &_acceptedFolder : nullptr,
                               &_publishedFolderVersion);
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->holdRecoveryReaderForTest)
         {
             progress.recoveryReader.reset(); // Retire the actual reader before the original acknowledgement.
@@ -226,6 +246,7 @@ public:
             if (result.status != JobStatus::Finished)
                 return result;
         }
+#endif
         return _status == ProjectIoStatus::Cancelled ? JobResult{JobStatus::Cancelled} : JobResult{};
     }
 
@@ -285,6 +306,7 @@ public:
     }
 
 private:
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         _gate->visits.fetch_add(1);
@@ -296,6 +318,7 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     Application& _owner; // owner completion only
     const HistoryWorkStamp _stamp;
     const CanvasDocument _document;
@@ -305,8 +328,10 @@ private:
     const std::optional<bool> _acceptedArchiveShape;
     const std::optional<ProjectFolderVersion> _acceptedFolder;
     const std::shared_ptr<WorkerWriteCompletion> _write;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ProjectSaveTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     unsigned int _assets    = 0;
     ProjectIoStatus _status = ProjectIoStatus::Encode;
     bool _published         = false; // worker-only writes, owner reads only after final acknowledged completion
@@ -359,8 +384,10 @@ HRESULT Application::StartProjectSave() noexcept
         const auto bookkeeping = sizeof(ProjectSaveJob) + WorkerWriteCompletion::kReservationBytes + (guardedFile ? 0 : kProjectFolderScanBytes);
         if (memory != 0 && memory <= (std::numeric_limits<std::uint64_t>::max)() - bookkeeping)
         {
+#if defined(ENABLE_TESTS)
             if (_projectSaveTestGate && _projectSaveTestGate->throwAdmissionFailure)
                 throw std::bad_alloc{};
+#endif
             auto write = std::make_shared<WorkerWriteCompletion>(WorkerWriteCompletion::Phase::Queued);
             result     = write->CreationError();
             if (SUCCEEDED(result))

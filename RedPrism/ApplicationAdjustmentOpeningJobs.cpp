@@ -1,13 +1,17 @@
 #include "Application.h"
 
 #include "DocumentDraft.h"
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include "AdjustmentOpeningWork.h"
 #include "ChromeHost.h"
 #include "RecordedDocumentReadbackJob.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.LayerMetadataTestGate.h"
 #include "Runtime.Tests.UtilityWorkTestGate.h"
+#endif
 #include "SharedPublicationMemory.h"
 #include "resource.h"
 
@@ -40,14 +44,17 @@ struct AdjustmentOpeningPayload final : DeferredReleaseNode
     CanvasDocument readbackDocument;
     PixelBuffer readbackPixels;
     Raster readbackImage;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<UtilityWorkTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     AdjustmentOpeningPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept
         { const std::unique_ptr<AdjustmentOpeningPayload> owned(static_cast<AdjustmentOpeningPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~AdjustmentOpeningPayload()
     {
         if (gate)
@@ -58,6 +65,7 @@ struct AdjustmentOpeningPayload final : DeferredReleaseNode
                 gate->retiredOwnerNodes.fetch_add(1);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -98,9 +106,12 @@ public:
           _id(owner._session.AdjustmentEditingID().value()),
           _active(owner._session.ActiveLayerID()),
           _mask(owner._session.IsMaskSelected()),
-          _crop(owner._session.CropFrame()),
+          _crop(owner._session.CropFrame())
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._utilityWorkTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     ~AdjustmentOpeningJob() override
@@ -122,9 +133,11 @@ private:
     JobResult PrepareReadbackOpening(JobContext&) override
     {
         _payload.reset(std::make_unique<AdjustmentOpeningPayload>().release());
-        _payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+        _payload->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
         _payload->gate        = _gate;
         _payload->ownerThread = _ownerThread;
+#endif
         return {}; // Actual original Compute admission; no owner allocation of the capture aggregate.
     }
     HRESULT CaptureReadbackDocument(CanvasDocument& document) noexcept override
@@ -133,22 +146,26 @@ private:
             return E_ABORT;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->probeReservationHeld = _gate->probeReservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->probeReservationBytes;
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->input = _owner._session.PrepareAdjustmentOpeningInput();
             if (! _payload->input)
                 return E_ABORT;
             document          = _owner._session.Document().value();
             _payload->history = _owner._session.history.CaptureState();
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captured.store(true);
                 _gate->readbackCaptures.fetch_add(1);
             }
+#endif
             return S_OK;
         }
         catch (const std::bad_alloc&)
@@ -165,8 +182,10 @@ private:
         if (_payload->source)
             return {}; // bounded device restart reuses this same immutable source and completed hidden snapshot
         _payload->source.emplace(std::move(document));
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->throwProbeAllocationFailure)
             throw std::bad_alloc{};
+#endif
         const auto& source = _payload->source.value();
         auto draft         = CanvasDocumentDraft::Clone(source, source.layers.size(), context.cancellation);
         if (! draft)
@@ -207,6 +226,7 @@ private:
     {
         if (! _payload || ! _payload->input || ! _payload->source)
             return {JobStatus::Failed, E_UNEXPECTED};
+#if defined(ENABLE_TESTS)
         const DocumentHistory::PrepareObserver observer{[](void* opaque, DocumentHistory::PrepareStage stage)
         {
             auto* gate = static_cast<UtilityWorkTestGate*>(opaque);
@@ -214,17 +234,23 @@ private:
                 throw std::bad_alloc{};
         },
                                                         _gate.get()};
+#endif
         _payload->publication = DocumentSession::PrepareAdjustmentOpeningPublication(std::move(_payload->input.value()),
                                                                                      _payload->source,
                                                                                      std::move(image),
                                                                                      std::move(_payload->history),
                                                                                      context.cancellation,
+#if defined(ENABLE_TESTS)
                                                                                      _gate ? observer : DocumentHistory::PrepareObserver{});
+#else
+                                                                                     DocumentHistory::PrepareObserver{});
+#endif
         // image is empty: publication/failure owns its copied bytes on the worker, never a local owner callback.
         if (context.cancellation.IsCancelled())
             return {JobStatus::Cancelled};
         if (! _payload->publication)
             return {JobStatus::Failed, E_FAIL};
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->visits.fetch_add(1) == 0)
         {
             if (! PostThreadMessageW(_ownerThread, UtilityWorkTestGate::kMessage, 0, 0))
@@ -235,6 +261,7 @@ private:
                 return {JobStatus::Cancelled};
             return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         }
+#endif
         return {};
     }
     void ReadbackCompleted(JobResult result, Raster, std::uint64_t) noexcept override
@@ -265,8 +292,10 @@ private:
     const std::optional<Guid> _active;
     const bool _mask;
     const std::optional<CropRect> _crop;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<UtilityWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<AdjustmentOpeningPayload, RetireAdjustmentOpening> _payload;
 };
 #pragma warning(pop)
@@ -310,8 +339,10 @@ HRESULT Application::StartAdjustmentOpening() noexcept
             result = PrepareRecordedUtilityAdmission(_session.Document().value(), retirement, envelope, reservation);
             if (SUCCEEDED(result))
             {
+#if defined(ENABLE_TESTS)
                 if (_utilityWorkTestGate)
                     _utilityWorkTestGate->probeReservationBytes = envelope.cpuBytes;
+#endif
                 std::unique_ptr<Job> job = std::make_unique<AdjustmentOpeningJob>(*this, _utilityStamp.value(), region, envelope, std::move(reservation));
                 JobTicket ticket;
                 result = static_cast<HRESULT>(_jobs.Submit(job,

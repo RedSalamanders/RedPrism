@@ -197,8 +197,12 @@ void GpuCommandPump::Pump() noexcept
                 AcknowledgeOwner(source, status); // Confirmed failure of this actual original device.
                 return;
             }
+#if defined(ENABLE_TESTS)
             const HRESULT barrier =
                 FAILED(_recoveryRefusal) ? std::exchange(_recoveryRefusal, S_OK) : _queue->EnqueueRetirementCompletion(source.captured, source.ticket, source);
+#else
+            const HRESULT barrier = _queue->EnqueueRetirementCompletion(source.captured, source.ticket, source);
+#endif
             if (SUCCEEDED(barrier))
                 source.waiting = true;
             // A healthy failed recovery remains charged, dormant, and quarantined until an actual device
@@ -239,7 +243,11 @@ void GpuCommandPump::Pump() noexcept
         const HRESULT barrier = [&]() noexcept
         {
             const ScopedUiTimingAttribution completionTiming{UiTimingKind::CompletionDrain, UiTimingAttributionPhase::Operation, 2001};
+#if defined(ENABLE_TESTS)
             return FAILED(_completionRefusal) ? std::exchange(_completionRefusal, S_OK) : _queue->EnqueueCompletion(source.ticket, source);
+#else
+            return _queue->EnqueueCompletion(source.ticket, source);
+#endif
         }();
         if (SUCCEEDED(barrier))
             source.waiting = true;
@@ -324,6 +332,7 @@ bool GpuCommandPump::CloseOwner() noexcept
     return true;
 }
 
+#if defined(ENABLE_TESTS)
 void GpuCommandPump::SetCompletionRefusalsForTest(HRESULT first, HRESULT recovery) noexcept
 {
     if (IsOwner() && ! _inCallback)
@@ -354,3 +363,4 @@ std::size_t GpuCommandPump::QuarantinedSourceCountOwnerForTest() const noexcept
             ++count;
     return count;
 }
+#endif

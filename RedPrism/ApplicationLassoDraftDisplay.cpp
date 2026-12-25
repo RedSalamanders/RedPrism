@@ -3,6 +3,7 @@
 #include "LassoFinishGeometry.h"
 #include <cmath>
 #include <limits>
+#if defined(ENABLE_TESTS)
 bool Application::EnableLassoDraftDisplayForTest() noexcept
 {
     if (_shutdownStarted || _jobs.InUiCallback() || ! _selectionOutlineInitialized || _lassoDraftDisplayEnabled || _session.PendingLasso())
@@ -15,6 +16,7 @@ bool Application::EnableLassoDraftDisplayForTest() noexcept
     SyncPreparedLassoDraftOwner();
     return true;
 }
+#endif
 void Application::SyncPreparedLassoDraftOwner() noexcept
 {
     auto terminal   = _session.CaptureBoundedLassoDisplayForWork();

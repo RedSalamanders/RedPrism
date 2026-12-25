@@ -86,7 +86,9 @@ public:
                                      GpuResidencyAdmission& result) noexcept;
     [[nodiscard]] std::uint64_t ReservedOwner() const noexcept;
     [[nodiscard]] std::size_t ActiveOwner() const noexcept;
+#if defined(ENABLE_TESTS)
     [[nodiscard]] bool ExhaustTicketsForTest() noexcept;
+#endif
 
 private:
     friend class GpuResidencyReservation;

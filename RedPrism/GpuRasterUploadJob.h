@@ -149,6 +149,7 @@ protected:
         return _ticket;
     }
     virtual void RasterUploadCompleted(JobResult result) noexcept = 0;
+#if defined(ENABLE_TESTS)
     // Test-only deterministic worker row boundary. It may not access UI/device owners or retain the lease.
     void SetRowObserverForTest(RasterUploadRowObserver observer, void* context) noexcept;
     using PublicationObserver = void (*)(void*, JobContext&) noexcept;
@@ -157,6 +158,7 @@ protected:
     void SetPublicationObserverForTest(PublicationObserver observer, void* context) noexcept;
     [[nodiscard]] bool SetMipViewFailureForTest(unsigned int slice, HRESULT error) noexcept;
     [[nodiscard]] bool SetCreationFailureForTest(GpuRasterCreationFailure point, HRESULT error) noexcept;
+#endif
 
 private:
     enum class Phase
@@ -187,10 +189,12 @@ private:
     wil::com_ptr_nothrow<ID3D11Texture2D> _destination;
     JobTicket _ticket;
     GpuUploadRows _rows;
+#if defined(ENABLE_TESTS)
     RasterUploadRowObserver _observer        = nullptr;
     void* _observerContext                   = nullptr;
     PublicationObserver _publicationObserver = nullptr;
     void* _publicationContext                = nullptr;
+#endif
     JobResult _workerResult;
     HRESULT _queueResult            = S_OK;
     HRESULT _creationCaptureResult  = S_OK;

@@ -1,6 +1,8 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include "Adjust.h"
 #include "ChromeHost.h"
@@ -12,8 +14,10 @@
 #include "ProjectStore.h"
 #include "Prompts.h"
 #include "Resources.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.EndSessionWriteTestGate.h"
 #include "Runtime.Tests.ProjectSaveTestGate.h"
+#endif
 #include "Selection.h"
 #include "SystemClipboard.h"
 #include "WorkerWriteCompletion.h"
@@ -385,6 +389,7 @@ HRESULT Application::SelectHostOutput(HostRequest& request, HostWriteFormat form
                 const HRESULT observed = ObserveImageOutputTarget(write->path->c_str(), target);
                 if (FAILED(observed))
                     return observed;
+#if defined(ENABLE_TESTS)
                 return request.TrySelectOutput(target.path, _hostInputBudget, false, target.acceptedVersion, true) ? S_OK
                                                                                                                    : HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA);
             }
@@ -400,6 +405,22 @@ HRESULT Application::SelectHostOutput(HostRequest& request, HostWriteFormat form
                        ? S_OK
                        : HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA);
         }
+#else
+                return request.TrySelectOutput(target.path, _hostInputBudget, target.acceptedVersion, true) ? S_OK : HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA);
+            }
+            return request.TrySelectOutput(write->path.value(), _hostInputBudget, std::nullopt, write->requireVacantArchive)
+                       ? S_OK
+                       : HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA);
+        }
+        if (format == HostWriteFormat::Project && ! saveAs && ! _documentPath.empty())
+        {
+            if (_documentIsArchive ? ! _documentArchiveVersion : ! _documentFolderVersion)
+                return kOutputVersionConflict;
+            return request.TrySelectOutput(_documentPath, _hostInputBudget, _documentArchiveVersion, _documentIsArchive)
+                       ? S_OK
+                       : HRESULT_FROM_WIN32(ERROR_NOT_ENOUGH_QUOTA);
+        }
+#endif
         if (_quietUi || ! _window)
         {
             return HRESULT_FROM_WIN32(ERROR_CANCELLED);
@@ -893,8 +914,9 @@ void Application::WaitForEndSessionWriter(const std::shared_ptr<WorkerWriteCompl
     const auto phase = write->Current();
     if (phase != WorkerWriteCompletion::Phase::Queued && phase != WorkerWriteCompletion::Phase::Writing)
         return;
-    const auto now           = GetTickCount64();
-    const DWORD remaining    = now < deadline ? static_cast<DWORD>(deadline - now) : 0;
+    const auto now        = GetTickCount64();
+    const DWORD remaining = now < deadline ? static_cast<DWORD>(deadline - now) : 0;
+#if defined(ENABLE_TESTS)
     unsigned int observation = 0;
     if (_endSessionWriteTestGate)
     {
@@ -905,14 +927,17 @@ void Application::WaitForEndSessionWriter(const std::shared_ptr<WorkerWriteCompl
             _endSessionWriteTestGate->traceTruncated = true;
         (void)SetEvent(_endSessionWriteTestGate->waitEntered.get());
     }
+#endif
     // No dispatch, owner action, GPU work or completion application is possible inside this native wait.
     const DWORD result = WaitForSingleObject(write->Event(), remaining);
+#if defined(ENABLE_TESTS)
     if (_endSessionWriteTestGate)
     {
         _endSessionWriteTestGate->waitResult.store(result);
         if (observation < _endSessionWriteTestGate->waits.size())
             _endSessionWriteTestGate->waits[observation].result = result;
     }
+#endif
     if (result != WAIT_OBJECT_0)
     {
         if (stamp && _historyWork.IsCurrent(stamp.value()))

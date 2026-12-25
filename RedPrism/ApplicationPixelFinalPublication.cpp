@@ -165,6 +165,7 @@ class Application::FinalPublicationJob final : public Job
     {
         if (_terminal.status == JobStatus::Finished && result.status != JobStatus::Finished)
         {
+#if defined(ENABLE_TESTS)
             if (_owner._processingTestProbe)
                 std::printf("INFO pixel-final.failure stage=%u status=%u error=%08X cpu=%llu final=%llu "
                             "displayCpu=%llu displayGpu=%llu\n",
@@ -175,6 +176,7 @@ class Application::FinalPublicationJob final : public Job
                             static_cast<unsigned long long>(_finalBytes),
                             static_cast<unsigned long long>(_displayCpuBytes),
                             static_cast<unsigned long long>(_displayGpuBytes));
+#endif
             _terminal = result;
         }
     }
@@ -638,12 +640,14 @@ std::unique_ptr<Job> Application::MakePixelFinalForWork(void* host, SelectionOut
         ++state.residencyRefreshes;
         state.NotifyWork(SelectionOutlineGestureState::WorkStage::ResidencyRefreshStarted);
     };
+#if defined(ENABLE_TESTS)
     callbacks.preparedForWork = [](void* raw, void* shutdown) noexcept
     {
         auto& state = *static_cast<SelectionOutlineGestureState*>(raw);
         if (state.pixelFinalPreparedForTest)
             state.pixelFinalPreparedForTest(state.workObserver, shutdown);
     };
+#endif
     callbacks.appliedOwner   = [](void* raw) noexcept { static_cast<SelectionOutlineGestureState*>(raw)->pixelFinalClosed = true; };
     callbacks.completedOwner = [](void* raw, bool applied, JobResult outcome) noexcept
     {

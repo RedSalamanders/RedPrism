@@ -4,11 +4,15 @@
 #include "ImageImportHistory.h"
 #include "ImageImportWork.h"
 #include "Resources.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ImageImportTestGate.h"
 #include "Runtime.Tests.ProjectOpenTestGate.h"
+#endif
 #include "resource.h"
 
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include <array>
 #include <cstdio>
@@ -36,8 +40,10 @@ struct ImageImportPayload final : DeferredReleaseNode
     ImageImportProbeResult probed;
     std::optional<PreparedImageImport> publication;
     std::wstring retiredPath;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ImageImportTestGate> gate;
-    DWORD ownerThread      = 0;
+    DWORD ownerThread = 0;
+#endif
     ProjectIoStatus status = ProjectIoStatus::Invalid;
     bool failed = false, tooLarge = false;
     ImageImportPayload() noexcept
@@ -45,6 +51,7 @@ struct ImageImportPayload final : DeferredReleaseNode
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<ImageImportPayload> owned(static_cast<ImageImportPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~ImageImportPayload()
     {
         if (gate && files)
@@ -53,6 +60,7 @@ struct ImageImportPayload final : DeferredReleaseNode
             gate->retired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -92,18 +100,23 @@ public:
           _active(active),
           _newProject(newProject),
           _center(center),
-          _maximumAddedPixels(maximumAddedPixels),
+          _maximumAddedPixels(maximumAddedPixels)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._imageImportTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
         _authority = owner._session.CaptureImageImportAuthority();
         _payload.reset(std::make_unique<ImageImportPayload>().release());
         // Install the whole bound before capture can fail after a partial owner copy.
-        _payload->bytes       = (std::max)(retirement, kDeferredReleaseThreshold);
-        _payload->paths       = std::move(paths);
-        _payload->files       = std::move(files);
+        _payload->bytes = (std::max)(retirement, kDeferredReleaseThreshold);
+        _payload->paths = std::move(paths);
+        _payload->files = std::move(files);
+#if defined(ENABLE_TESTS)
         _payload->gate        = _gate;
         _payload->ownerThread = _ownerThread;
+#endif
     }
 
     JobResult Run(JobContext& context) override
@@ -112,13 +125,16 @@ public:
             return {JobStatus::Cancelled};
         if (_refreshResidency)
         {
+#if defined(ENABLE_TESTS)
             if (_gate && _gate->throwResidencyRefresh)
                 throw std::bad_alloc{};
+#endif
             const bool refreshed = _payload->publication && _payload->publication->RefreshHistoryResidency(context.cancellation);
             return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : refreshed ? JobResult{} : JobResult{JobStatus::Failed, E_FAIL};
         }
         if (_payload->files && ! _snapshotReady)
             return {}; // admitted record reaches its owner capture hook before any document copy
+#if defined(ENABLE_TESTS)
         const auto phase = _payload->files ? ImageImportTestPhase::Prepare : ImageImportTestPhase::Probe;
         if (_gate && _gate->phase == phase && ! _gate->afterPreparation)
         {
@@ -128,14 +144,17 @@ public:
         }
         if (_gate && _gate->phase == phase && ! _gate->afterPreparation && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         std::array<std::wstring_view, kImageImportMaxPaths> views{};
         for (std::size_t index = 0; index < _payload->paths.size(); ++index)
             views[index] = _payload->paths[index];
         const auto paths = std::span<const std::wstring_view>(views.data(), _payload->paths.size());
         if (_payload->files)
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->preparations.fetch_add(1);
+#endif
             ImageImportBatchInput input{_payload->source, _active, paths, _newProject, _center};
             input.files              = _payload->files.value();
             input.maximumAddedPixels = _maximumAddedPixels;
@@ -163,6 +182,7 @@ public:
             if (context.cancellation.IsCancelled() || prepared.status == ProjectIoStatus::Cancelled)
                 return {JobStatus::Cancelled};
             DocumentHistory::PrepareObserver observer;
+#if defined(ENABLE_TESTS)
             if (_gate && _gate->throwHistoryStage)
             {
                 observer = {[](void* opaque, DocumentHistory::PrepareStage stage)
@@ -176,19 +196,23 @@ public:
                 },
                             _gate.get()};
             }
+#endif
             _payload->publication = DocumentSession::PrepareImageImportPublication(
                 _authority, std::move(_payload->source), _active, std::move(_payload->history), std::move(prepared), context.cancellation, observer);
             if (! _payload->publication)
                 return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{JobStatus::Failed, E_UNEXPECTED};
+#if defined(ENABLE_TESTS)
             if (_gate && _gate->lateResidencySource.HasStorage())
             {
                 if (! _gate->lateResidencySource.Data())
                     return {JobStatus::Failed, E_FAIL};
                 _gate->residentGrowths.fetch_add(1);
             }
+#endif
         }
         else
             _payload->probed = ProbeImageImportBatch(paths, context.cancellation);
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->phase == phase && _gate->afterPreparation)
         {
             const auto result = PassGate(context);
@@ -197,6 +221,7 @@ public:
         }
         if (_gate && _gate->phase == phase && _gate->afterPreparation && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         return context.cancellation.IsCancelled() || (_payload->files ? _payload->status : _payload->probed.status) == ProjectIoStatus::Cancelled
                    ? JobResult{JobStatus::Cancelled}
                    : JobResult{};
@@ -219,6 +244,7 @@ public:
                 return false;
             }
             _refreshResidency = true;
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->residencyRefreshes.fetch_add(1);
@@ -232,11 +258,16 @@ public:
                     (void)_owner._jobs.Cancel(ticket);
                 return true;
             }
+#else
+            if (_owner._jobs.Resume(ticket))
+                return true;
+#endif
             _snapshotError = E_UNEXPECTED;
             return false;
         }
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captures.fetch_add(1);
@@ -246,6 +277,7 @@ public:
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             // The bound includes old session/history owners even when these images create a replacement canvas.
             _payload->source  = _owner._session.Document();
             _payload->history = _owner._session.history.CaptureState();
@@ -341,6 +373,7 @@ private:
                _owner._activeHostRequest->documentSerial == _stamp.documentSerial && _owner._session.DocumentSerial() == _stamp.documentSerial &&
                _owner._session.Generation() == _generation && _owner._session.CanApplyImageImport(_authority);
     }
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         if (! ResetEvent(_gate->release.get()))
@@ -354,6 +387,7 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     Application& _owner; // worker never dereferences Application, session, HWND or GPU
     const HistoryWorkStamp _stamp;
     const std::uint64_t _generation;
@@ -363,8 +397,10 @@ private:
     const bool _newProject;
     const std::optional<Vec2> _center;
     const int _maximumAddedPixels;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ImageImportTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     DocumentHistory::ResidencyPermit _residencyPermit;
     bool _snapshotReady = false, _refreshResidency = false;
     HRESULT _snapshotError = S_OK;
@@ -414,9 +450,11 @@ HRESULT Application::SubmitImageImport(HistoryWorkStamp stamp,
         if (memory > maximum / 4 || memory * 4 > maximum - retirement)
             return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
         retirement += memory * 4;
+#if defined(ENABLE_TESTS)
         if (_imageImportTestGate && _imageImportTestGate->throwAdmissionFailure &&
             _imageImportTestGate->phase == (files ? ImageImportTestPhase::Prepare : ImageImportTestPhase::Probe))
             throw std::bad_alloc{};
+#endif
         std::unique_ptr<Job> job = std::make_unique<ImageImportJob>(
             *this, stamp, generation, std::move(paths), std::move(files), _session.ActiveLayerID(), createsCanvas, center, pixelLimit, retirement);
         JobTicket ticket;
@@ -424,8 +462,10 @@ HRESULT Application::SubmitImageImport(HistoryWorkStamp stamp,
         if (SUCCEEDED(result))
         {
             _imageImportTicket = ticket;
+#if defined(ENABLE_TESTS)
             if (_imageImportTestGate && prepares)
                 _imageImportTestGate->preparationReservationBytes = memory;
+#endif
         }
         return result;
     }

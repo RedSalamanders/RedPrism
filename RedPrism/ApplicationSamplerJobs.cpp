@@ -149,8 +149,10 @@ private:
         if (! Current() || _owner._historyWork.CancelRequested(_stamp))
             return E_ABORT;
         document = _owner._session.Document().value(); // Original admitted committed root, once.
+#if defined(ENABLE_TESTS)
         if (_owner._samplerSourceCapturesForTest)
             ++*_owner._samplerSourceCapturesForTest;
+#endif
         return S_OK;
     }
     JobResult PrepareReadbackSnapshot(CanvasDocument&, JobContext&) override
@@ -213,8 +215,10 @@ private:
             (void)ResumeDetachedReadback(ticket);
             return true;
         }
+#if defined(ENABLE_TESTS)
         if (_owner._samplerAcknowledgedForTest)
             (void)SetEvent(_owner._samplerAcknowledgedForTest);
+#endif
         if (opening->points.IsFinished(_opening))
             return false;
         _waiting = ticket;

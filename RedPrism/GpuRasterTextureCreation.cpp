@@ -86,14 +86,18 @@ HRESULT GpuRasterTextureCreation::CreateOnWorker(const RasterUploadLayout& layou
         if ((support & required) != required)
             return _result = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     }
+#if defined(ENABLE_TESTS)
     if (_failure == GpuRasterCreationFailure::Texture)
         return _result = _failureResult;
+#endif
     ++_resourceCalls;
     _result = _device->CreateTexture2D(&description, nullptr, _texture.put());
     if (FAILED(_result) || cancelled())
         return _result = cancelled() ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : _result;
+#if defined(ENABLE_TESTS)
     if (_failure == GpuRasterCreationFailure::ShaderView)
         return _result = _failureResult;
+#endif
     ++_resourceCalls;
     _result = _device->CreateShaderResourceView(_texture.get(), nullptr, _view.put());
     if (FAILED(_result))
@@ -104,24 +108,30 @@ HRESULT GpuRasterTextureCreation::CreateOnWorker(const RasterUploadLayout& layou
         {
             if (cancelled())
                 return _result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+#if defined(ENABLE_TESTS)
             if (_failure == GpuRasterCreationFailure::MipVertexShader)
                 return _result = _failureResult;
+#endif
             ++_resourceCalls;
             _result = _device->CreateVertexShader(g_CompositionVertexShader, sizeof(g_CompositionVertexShader), nullptr, _mipVertex.put());
             if (FAILED(_result))
                 return _result;
             if (cancelled())
                 return _result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+#if defined(ENABLE_TESTS)
             if (_failure == GpuRasterCreationFailure::MipPixelShader)
                 return _result = _failureResult;
+#endif
             ++_resourceCalls;
             _result = _device->CreatePixelShader(g_RasterMipPixelShader, sizeof(g_RasterMipPixelShader), nullptr, _mipPixel.put());
             if (FAILED(_result))
                 return _result;
             if (cancelled())
                 return _result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+#if defined(ENABLE_TESTS)
             if (_failure == GpuRasterCreationFailure::MipSampler)
                 return _result = _failureResult;
+#endif
             D3D11_SAMPLER_DESC sampler{};
             sampler.Filter   = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
             sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -133,8 +143,10 @@ HRESULT GpuRasterTextureCreation::CreateOnWorker(const RasterUploadLayout& layou
                 return _result;
             if (cancelled())
                 return _result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+#if defined(ENABLE_TESTS)
             if (_failure == GpuRasterCreationFailure::MipRasterizer)
                 return _result = _failureResult;
+#endif
             D3D11_RASTERIZER_DESC rasterizer{};
             rasterizer.FillMode        = D3D11_FILL_SOLID;
             rasterizer.CullMode        = D3D11_CULL_NONE;
@@ -145,8 +157,10 @@ HRESULT GpuRasterTextureCreation::CreateOnWorker(const RasterUploadLayout& layou
                 return _result;
             if (cancelled())
                 return _result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+#if defined(ENABLE_TESTS)
             if (_failure == GpuRasterCreationFailure::MipDepthStencil)
                 return _result = _failureResult;
+#endif
             D3D11_DEPTH_STENCIL_DESC depth{};
             depth.DepthWriteMask   = D3D11_DEPTH_WRITE_MASK_ZERO;
             depth.DepthFunc        = D3D11_COMPARISON_ALWAYS;
@@ -162,8 +176,10 @@ HRESULT GpuRasterTextureCreation::CreateOnWorker(const RasterUploadLayout& layou
         {
             if (cancelled())
                 return _result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+#if defined(ENABLE_TESTS)
             if (slice == _mipFailureSlice)
                 return _result = _mipFailureResult;
+#endif
             D3D11_SHADER_RESOURCE_VIEW_DESC view{};
             view.Format                    = description.Format;
             view.ViewDimension             = D3D11_SRV_DIMENSION_TEXTURE2D;
@@ -278,6 +294,7 @@ GpuMipSlice GpuRasterTextureCreation::MipSliceOwner(unsigned int slice) const no
                                         : GpuMipSlice{};
 }
 
+#if defined(ENABLE_TESTS)
 bool GpuRasterTextureCreation::SetMipViewFailureForTest(unsigned int slice, HRESULT error) noexcept
 {
     if (! IsOwner() || _state.load(std::memory_order_relaxed) != State::Captured || ! _prepareMipSlices || slice >= kMipSliceCapacity || SUCCEEDED(error))
@@ -304,3 +321,4 @@ bool GpuRasterTextureCreation::SetFailureForTest(GpuRasterCreationFailure point,
     _failureResult = error;
     return true;
 }
+#endif

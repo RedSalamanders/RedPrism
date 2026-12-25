@@ -5,7 +5,9 @@
 #include "PublicationGraphAllocator.h"
 #include "RasterWork.h"
 #include "RecordedDocumentReadbackJob.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.UtilityWorkTestGate.h"
+#endif
 #include "SharedPublicationMemory.h"
 #include "resource.h"
 
@@ -16,6 +18,7 @@
 #include <new>
 #include <utility>
 
+#if defined(ENABLE_TESTS)
 namespace
 {
 void RecordMergeRetirement(const std::shared_ptr<UtilityWorkTestGate>& gate, DWORD ownerThread) noexcept
@@ -28,6 +31,7 @@ void RecordMergeRetirement(const std::shared_ptr<UtilityWorkTestGate>& gate, DWO
     }
 }
 } // namespace
+#endif
 
 #pragma warning(push)
 #pragma warning(disable : 4324)
@@ -40,17 +44,21 @@ struct Application::MergeProbePayload final : DeferredReleaseNode
     std::unordered_set<Guid> selected;
     std::optional<DocumentSession::MergePlan> plan;
     CanvasDocument flat;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<UtilityWorkTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     MergeProbePayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<MergeProbePayload> owned(static_cast<MergeProbePayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~MergeProbePayload()
     {
         RecordMergeRetirement(gate, ownerThread);
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -66,7 +74,9 @@ public:
           _stamp(stamp),
           _generation(owner._session.Generation()),
           _retirement(retirement),
+#if defined(ENABLE_TESTS)
           _gate(owner._utilityWorkTestGate),
+#endif
           _ownerThread(GetCurrentThreadId()),
           _active(owner._session.ActiveLayerID())
     {
@@ -77,10 +87,11 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
         {
-            _memory                = SharedPublicationMemory::CreateForWork();
-            auto allocated         = std::make_unique<MergeProbePayload>();
-            allocated->memory      = _memory;
-            allocated->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            _memory           = SharedPublicationMemory::CreateForWork();
+            auto allocated    = std::make_unique<MergeProbePayload>();
+            allocated->memory = _memory;
+            allocated->bytes  = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             allocated->gate        = _gate;
             allocated->ownerThread = _ownerThread;
             const auto retire      = [](MergeProbePayload* payload) noexcept
@@ -98,10 +109,30 @@ public:
                 }
             };
             _payload = std::shared_ptr<MergeProbePayload>(allocated.release(), retire, PublicationGraphAllocator<MergeProbePayload>{_memory});
+#else
+            const DWORD ownerThread = _ownerThread;
+            const auto retire       = [ownerThread](MergeProbePayload* payload) noexcept
+            {
+                if (! payload)
+                    return;
+                if (GetCurrentThreadId() == ownerThread)
+                {
+                    if (! TryDeferRelease(*payload, DeferredReleasePolicy::AlwaysOnOwner))
+                        std::terminate();
+                }
+                else
+                {
+                    const std::unique_ptr<MergeProbePayload> owned(payload);
+                }
+            };
+            _payload = std::shared_ptr<MergeProbePayload>(allocated.release(), retire, PublicationGraphAllocator<MergeProbePayload>{_memory});
+#endif
             return {}; // Original admitted Compute allocates before the owner captures source/selection.
         }
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->throwProbeAllocationFailure)
             throw std::bad_alloc{};
+#endif
         _payload->plan = DocumentSession::PlanMergeForWork(_payload->source, _payload->active, _payload->selected, context.cancellation);
         if (_payload->plan)
         {
@@ -132,10 +163,13 @@ public:
                 return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{JobStatus::Failed, E_INVALIDARG};
             flat = std::move(sealed.value());
         }
+#if defined(ENABLE_TESTS)
         if (_gate)
             _gate->probePreparations.fetch_add(1);
+#endif
         if (context.cancellation.IsCancelled())
             return {JobStatus::Cancelled};
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->holdProbe)
         {
             _gate->visits.fetch_add(1);
@@ -147,6 +181,7 @@ public:
                 return {JobStatus::Cancelled};
             return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         }
+#endif
         return {};
     }
     bool DeferRetirement(JobResult, JobTicket original) noexcept override
@@ -167,12 +202,14 @@ public:
             return false;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->probeReservationHeld = _gate->probeReservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->probeReservationBytes;
                 if (_gate->throwProbeCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->token    = _owner._session.CaptureJobToken(std::nullopt, _stamp.acquisition);
             _payload->source   = _owner._session.Document();
             _payload->active   = _active;
@@ -232,7 +269,9 @@ private:
     Application& _owner;
     const HistoryWorkStamp _stamp;
     const std::uint64_t _generation, _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<UtilityWorkTestGate> _gate;
+#endif
     const DWORD _ownerThread;
     const std::optional<Guid> _active;
     std::shared_ptr<SharedPublicationMemory> _memory;
@@ -261,17 +300,21 @@ struct MergePayload final : DeferredReleaseNode
     PixelBuffer readbackPixels;
     Raster readbackImage;
     Raster completedImage; // Terminal output is separate from the mandatory empty transfer destination.
+#if defined(ENABLE_TESTS)
     std::shared_ptr<UtilityWorkTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     MergePayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<MergePayload> owned(static_cast<MergePayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~MergePayload()
     {
         RecordMergeRetirement(gate, ownerThread);
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -313,8 +356,10 @@ public:
           _stamp(stamp),
           _generation(generation),
           _retirement(envelope.cpuBytes),
+#if defined(ENABLE_TESTS)
           _gate(owner._utilityWorkTestGate),
           _ownerThread(GetCurrentThreadId()),
+#endif
           _active(owner._session.ActiveLayerID()),
           _probe(std::move(probe))
     {
@@ -336,9 +381,11 @@ private:
     JobResult PrepareReadbackOpening(JobContext&) override
     {
         _payload.reset(std::make_unique<MergePayload>().release());
-        _payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+        _payload->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
         _payload->gate        = _gate;
         _payload->ownerThread = _ownerThread;
+#endif
         return {};
     }
     HRESULT CaptureReadbackDocument(CanvasDocument& document) noexcept override
@@ -348,15 +395,19 @@ private:
             return E_ABORT;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate && _gate->throwCaptureFailure)
                 throw std::bad_alloc{};
+#endif
             _payload->history = _owner._session.history.CaptureState();
             std::swap(document, _probe->flat); // worker-built subset; acknowledgement precedes this ownership move
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captured.store(true);
                 _gate->readbackCaptures.fetch_add(1);
             }
+#endif
             return S_OK;
         }
         catch (const std::bad_alloc&)
@@ -377,6 +428,7 @@ private:
         if (! _payload)
             return {JobStatus::Failed, E_UNEXPECTED};
         DocumentHistory::PrepareObserver observer;
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->throwHistoryStage)
             observer = {[](void* opaque, DocumentHistory::PrepareStage stage)
             {
@@ -384,6 +436,7 @@ private:
                     throw std::bad_alloc{};
             },
                         _gate.get()};
+#endif
         _payload->publication = DocumentSession::PrepareMergePublication(_probe->source,
                                                                          _probe->active,
                                                                          _probe->token.value(),
@@ -400,6 +453,7 @@ private:
         if (! _payload->publication)
             return {JobStatus::Failed,
                     _payload->status == DocumentSession::MergePublicationStatus::TooLarge ? HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) : E_FAIL};
+#if defined(ENABLE_TESTS)
         if (_gate && ! _gate->holdProbe && _gate->visits.fetch_add(1) == 0)
         {
             if (! PostThreadMessageW(_ownerThread, UtilityWorkTestGate::kMessage, 0, 0))
@@ -412,6 +466,7 @@ private:
                 return {JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
             return _gate->result;
         }
+#endif
         return {};
     }
     void ReadbackCompleted(JobResult result, Raster image, std::uint64_t) noexcept override
@@ -444,8 +499,10 @@ private:
     const HistoryWorkStamp _stamp;
     const std::uint64_t _generation;
     const std::uint64_t _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<UtilityWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     const std::optional<Guid> _active;
     const std::shared_ptr<MergeProbePayload> _probe;
     std::unique_ptr<MergePayload, RetireMergePayload> _payload;
@@ -485,8 +542,10 @@ HRESULT Application::StartPreparedMergeReadback(HistoryWorkStamp stamp, std::uin
                 std::unique_ptr<Job> job =
                     std::make_unique<MergeReadbackJob>(*this, stamp, generation, region, envelope, std::move(reservation), std::move(source));
                 JobTicket ticket;
+#if defined(ENABLE_TESTS)
                 if (_utilityWorkTestGate)
                     _utilityWorkTestGate->readbackReservationBytes = envelope.cpuBytes;
+#endif
                 // The predecessor's captured allocation remains resident until this phase retires.
                 // Waiting on that owned dependency cannot make space: refuse once on insufficient admission.
                 result = static_cast<HRESULT>(_jobs.Submit(job,
@@ -555,8 +614,10 @@ HRESULT Application::StartMergeReadback() noexcept
         held += memory * 2;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_utilityWorkTestGate)
                 _utilityWorkTestGate->probeReservationBytes = held;
+#endif
             std::unique_ptr<Job> job = std::make_unique<MergePlanProbeJob>(*this, _utilityStamp.value(), held);
             JobTicket ticket;
             result = static_cast<HRESULT>(_jobs.Submit(job,

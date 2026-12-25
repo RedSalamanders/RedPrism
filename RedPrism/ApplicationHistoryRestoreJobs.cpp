@@ -1,10 +1,14 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include "ChromeHost.h"
 #include "HistoryRestoreWork.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.HistoryRestoreTestGate.h"
+#endif
 #include "resource.h"
 
 #include <algorithm>
@@ -28,13 +32,16 @@ struct RestorePayload final : DeferredReleaseNode
     HistoryRestoreAuthority authority;
     DocumentHistory::StateView history;
     std::optional<PreparedHistoryRestore> publication;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<HistoryRestoreTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     RestorePayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<RestorePayload> owned(static_cast<RestorePayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~RestorePayload()
     {
         if (gate)
@@ -43,6 +50,7 @@ struct RestorePayload final : DeferredReleaseNode
             gate->retired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -71,9 +79,12 @@ public:
           _stamp(stamp),
           _redo(redo),
           _retirement(retirement),
-          _authority(owner._session.CaptureHistoryRestoreAuthority()),
+          _authority(owner._session.CaptureHistoryRestoreAuthority())
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._historyRestoreTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -84,12 +95,15 @@ public:
             return {};
         if (_refreshResidency)
         {
+#if defined(ENABLE_TESTS)
             if (_gate && _gate->throwResidencyRefresh)
                 throw std::bad_alloc{};
+#endif
             const bool refreshed = _payload->publication && _payload->publication->RefreshHistoryResidency(context.cancellation);
             return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : refreshed ? JobResult{} : JobResult{JobStatus::Failed, E_FAIL};
         }
         DocumentHistory::PrepareObserver observer;
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->throwHistoryStage)
             observer = {[](void* opaque, DocumentHistory::PrepareStage stage)
             {
@@ -101,11 +115,13 @@ public:
                 }
             },
                         _gate.get()};
+#endif
         _payload->publication = PrepareHistoryRestorePublication(_payload->authority, std::move(_payload->history), _redo, context.cancellation, observer);
         if (context.cancellation.IsCancelled())
             return {JobStatus::Cancelled};
         if (! _payload->publication)
             return {JobStatus::Failed, E_FAIL};
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->lateResidencySource.HasStorage())
         {
             if (! _gate->lateResidencySource.Data())
@@ -126,6 +142,7 @@ public:
                 return {JobStatus::Cancelled};
             return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         }
+#endif
         return {};
     }
     bool DeferCompletion(JobResult result, JobTicket ticket) noexcept override
@@ -145,6 +162,7 @@ public:
                 return false;
             }
             _refreshResidency = true;
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->residencyRefreshes.fetch_add(1);
@@ -156,13 +174,18 @@ public:
                     (void)_owner._jobs.Cancel(ticket);
                 return true;
             }
+#else
+            if (_owner._jobs.Resume(ticket))
+                return true;
+#endif
             _captureError = E_UNEXPECTED;
             return false;
         }
         try
         {
             _payload.reset(std::make_unique<RestorePayload>().release());
-            _payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            _payload->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             _payload->gate        = _gate;
             _payload->ownerThread = _ownerThread;
             if (_gate)
@@ -172,6 +195,7 @@ public:
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->authority = _authority;
             _payload->history   = _owner._session.history.CaptureState();
             if (_owner._jobs.Resume(ticket))
@@ -240,8 +264,10 @@ private:
     const bool _redo;
     const std::uint64_t _retirement;
     const HistoryRestoreAuthority _authority;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<HistoryRestoreTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<RestorePayload, RetireRestorePayload> _payload;
     DocumentHistory::ResidencyPermit _residencyPermit;
     bool _refreshResidency     = false;
@@ -281,8 +307,10 @@ HRESULT Application::StartHistoryRestore(bool redo) noexcept
             retirement += memory * 2;
             try
             {
+#if defined(ENABLE_TESTS)
                 if (_historyRestoreTestGate)
                     _historyRestoreTestGate->reservationBytes = memory;
+#endif
                 std::unique_ptr<Job> job = std::make_unique<HistoryRestoreJob>(*this, _historyRestoreStamp.value(), redo, retirement);
                 JobTicket ticket;
                 result = static_cast<HRESULT>(_jobs.Submit(job, {JobClass::Commit, _session.DocumentSerial(), memory}, ticket));

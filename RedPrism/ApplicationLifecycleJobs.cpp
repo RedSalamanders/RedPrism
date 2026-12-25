@@ -3,7 +3,9 @@
 #include "ChromeHost.h"
 #include "DocumentDraft.h"
 #include "ImageImportHistory.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.DocumentLifecycleTestGate.h"
+#endif
 #include "resource.h"
 
 #include <algorithm>
@@ -29,13 +31,16 @@ struct LifecyclePayload final : DeferredReleaseNode
     DocumentHistory::StateView history;
     std::optional<PreparedImageImport> publication;
     std::wstring retiredPath;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<DocumentLifecycleTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     LifecyclePayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* value) noexcept { const std::unique_ptr<LifecyclePayload> owned(static_cast<LifecyclePayload*>(value)); };
     }
+#if defined(ENABLE_TESTS)
     ~LifecyclePayload()
     {
         if (gate)
@@ -44,6 +49,7 @@ struct LifecyclePayload final : DeferredReleaseNode
             gate->retired.fetch_add(1);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -88,9 +94,12 @@ public:
           _authority(owner._session.CaptureImageImportAuthority()),
           _dimensions(dimensions),
           _invocation(invocation),
-          _retirement(retirement),
+          _retirement(retirement)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._documentLifecycleTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -99,6 +108,7 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
             return {}; // Complete admission precedes source/history capture on an owner completion pass.
+#if defined(ENABLE_TESTS)
         if (_gate && ! _gate->afterPreparation)
         {
             const auto result = PassGate(context);
@@ -107,6 +117,7 @@ public:
         }
         if (_gate && _gate->throwPreparationFailure)
             throw std::bad_alloc{};
+#endif
         std::optional<CanvasDocument> replacement;
         std::optional<Guid> active;
         if (_dimensions)
@@ -126,6 +137,7 @@ public:
             if (! replacement)
                 return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{JobStatus::Failed, E_INVALIDARG};
         }
+#if defined(ENABLE_TESTS)
         const DocumentHistory::PrepareObserver observer{[](void* opaque, DocumentHistory::PrepareStage stage)
         {
             auto& gate = *static_cast<DocumentLifecycleTestGate*>(opaque);
@@ -136,12 +148,14 @@ public:
             }
         },
                                                         _gate.get()};
+#endif
         _payload->publication = DocumentSession::PrepareDocumentLifecyclePublication(_authority,
                                                                                      std::move(_payload->history),
                                                                                      std::move(replacement),
                                                                                      active,
                                                                                      _dimensions ? L"New Canvas" : L"",
                                                                                      context.cancellation,
+#if defined(ENABLE_TESTS)
                                                                                      _gate ? observer : DocumentHistory::PrepareObserver{});
         if (_gate && _gate->afterPreparation)
         {
@@ -149,6 +163,9 @@ public:
             if (result.status != JobStatus::Finished)
                 return result;
         }
+#else
+                                                                                     DocumentHistory::PrepareObserver{});
+#endif
         if (context.cancellation.IsCancelled())
             return {JobStatus::Cancelled};
         return _payload->publication ? JobResult{} : JobResult{JobStatus::Failed, E_INVALIDARG};
@@ -160,7 +177,8 @@ public:
         try
         {
             _payload.reset(std::make_unique<LifecyclePayload>().release());
-            _payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            _payload->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             _payload->gate        = _gate;
             _payload->ownerThread = _ownerThread;
             if (_gate)
@@ -169,6 +187,7 @@ public:
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->history = _owner._session.history.CaptureState();
             if (_owner._jobs.Resume(ticket))
                 return true;
@@ -237,6 +256,7 @@ private:
                _owner._session.DocumentSerial() == _stamp.documentSerial && (! _invocation || _owner._sizeInvocation == _invocation.value()) &&
                _owner._session.CanApplyImageImport(_authority);
     }
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         _gate->visits.fetch_add(1);
@@ -248,14 +268,17 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     Application& _owner; // Owner callbacks only. Run reads immutable values and the admitted private payload.
     const HistoryWorkStamp _stamp;
     const ImageImportAuthority _authority;
     const std::optional<std::array<int, 2>> _dimensions;
     const std::optional<std::uint64_t> _invocation;
     const std::uint64_t _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<DocumentLifecycleTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<LifecyclePayload, RetireLifecyclePayload> _payload;
     HRESULT _captureError = S_OK;
 };
@@ -291,12 +314,14 @@ HRESULT Application::StartDocumentLifecycle(std::optional<std::array<int, 2>> di
             add(memory, 128 * 1024 + sizeof(DocumentLifecycleJob) + sizeof(LifecyclePayload)) && add(retirement, _jobs.ReservedMemoryBytes()) &&
             memory <= (std::numeric_limits<std::uint64_t>::max)() / 4 && add(retirement, memory * 4))
         {
+#if defined(ENABLE_TESTS)
             if (_documentLifecycleTestGate)
             {
                 _documentLifecycleTestGate->reservationBytes = memory;
                 if (_documentLifecycleTestGate->throwAdmissionFailure)
                     throw std::bad_alloc{};
             }
+#endif
             std::unique_ptr<Job> job = std::make_unique<DocumentLifecycleJob>(*this, _documentLifecycleStamp.value(), dimensions, invocation, retirement);
             JobTicket ticket;
             result = static_cast<HRESULT>(_jobs.Submit(job, {JobClass::Commit, _session.DocumentSerial(), memory}, ticket));

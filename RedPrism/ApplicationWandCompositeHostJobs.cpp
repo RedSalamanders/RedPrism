@@ -2,7 +2,9 @@
 #include "ChromeHost.h"
 
 #include "RecordedDocumentReadbackJob.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.WandLayerHostTestGate.h"
+#endif
 #include "SharedPublicationMemory.h"
 #include "WandLayerSelectionWork.h"
 #include "resource.h"
@@ -37,13 +39,16 @@ struct WandCompositePayload final : DeferredReleaseNode
     Raster readbackImage;
     Raster completedImage; // Separate from the empty transfer destination used by the base destructor.
     WandFailure failure = WandFailure::None;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<WandLayerHostTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     WandCompositePayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<WandCompositePayload> owned(static_cast<WandCompositePayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~WandCompositePayload()
     {
         if (gate)
@@ -52,6 +57,7 @@ struct WandCompositePayload final : DeferredReleaseNode
             gate->retired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -102,10 +108,13 @@ public:
           _retirement(envelope.cpuBytes),
           _outlineLimit(outlineLimit),
           _authority(owner._session.CaptureHistoryRestoreAuthority()),
-          _panelAuthority(request.panelOpening ? owner._session.CapturePanelWandAuthority() : std::nullopt),
+          _panelAuthority(request.panelOpening ? owner._session.CapturePanelWandAuthority() : std::nullopt)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._wandLayerHostTestGate),
           _outputGate(owner._wandOutputLifetimeTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     ~WandCompositeHostJob() override
@@ -124,11 +133,13 @@ private:
     }
     JobResult PrepareReadbackOpening(JobContext&) override
     {
-        auto payload         = std::make_unique<WandCompositePayload>();
-        payload->output      = SharedPublicationMemory::CreateForWork();
-        payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+        auto payload    = std::make_unique<WandCompositePayload>();
+        payload->output = SharedPublicationMemory::CreateForWork();
+        payload->bytes  = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
         payload->gate        = _gate;
         payload->ownerThread = _ownerThread;
+#endif
         _payload.reset(payload.release());
         return {};
     }
@@ -147,12 +158,14 @@ private:
         {
             if (! _payload)
                 return E_UNEXPECTED;
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->reservationHeld.store(_gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes);
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->input =
                 (_request.panelOpening
                      ? _owner._session.PreparePanelWandCompositeSelectionInput(_request.point, _request.settings, _request.antialiased, _request.mode)
@@ -161,8 +174,10 @@ private:
             if (! source)
                 return E_ABORT;
             document = *source;
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->captures.fetch_add(1);
+#endif
             return S_OK;
         }
         catch (const std::bad_alloc&)
@@ -172,6 +187,7 @@ private:
     }
     HRESULT PrepareReadbackDevice(HRESULT reason) noexcept override
     {
+#if defined(ENABLE_TESTS)
         if (_gate)
         {
             _gate->readbackPrepares.fetch_add(1);
@@ -185,6 +201,9 @@ private:
             ! PostThreadMessageW(_ownerThread, WandLayerHostTestGate::kReadbackMessage, 0, reinterpret_cast<LPARAM>(_gate.get())))
             return HRESULT_FROM_WIN32(GetLastError());
         return ready;
+#else
+        return _owner.PrepareUtilityDevice(reason);
+#endif
     }
     bool ProcessReadbackDetached() const noexcept override
     {
@@ -195,6 +214,7 @@ private:
         if (! _payload || ! _payload->input)
             return {JobStatus::Failed, E_UNEXPECTED};
         DocumentHistory::PrepareObserver observer;
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->throwHistoryStage)
             observer = {[](void* opaque, DocumentHistory::PrepareStage stage)
             {
@@ -206,6 +226,7 @@ private:
                 }
             },
                         _gate.get()};
+#endif
         _payload->publication = DocumentSession::PrepareWandCompositeSelectionPublication(
             std::move(_payload->input.value()), image, &_payload->failure, context.cancellation, observer, nullptr, _payload->output);
         if (context.cancellation.IsCancelled() || _payload->failure == WandFailure::Cancelled)
@@ -222,15 +243,18 @@ private:
             auto outline = PreparedSelectionOutline::Prepare(std::move(source), _payload->output, context.cancellation);
             if (! outline)
                 return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{JobStatus::Failed, E_OUTOFMEMORY};
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->outlinePreparedOffOwner.store(GetCurrentThreadId() != _ownerThread);
                 const auto& points = outline->Points();
                 _gate->preparedPointBuffer.store(! points.empty() && ! points[0].empty() ? points[0].data() : nullptr);
             }
+#endif
             _payload->outlineBytes = outline->DeclaredOutputBytes();
             _payload->outline      = std::move(outline.value());
         }
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->hold)
         {
             _gate->visits.fetch_add(1);
@@ -242,6 +266,7 @@ private:
                 return {JobStatus::Cancelled};
             return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         }
+#endif
         return {};
     }
     void ReadbackCompleted(JobResult result, Raster image, std::uint64_t) noexcept override
@@ -270,6 +295,7 @@ private:
         }
         if (outcome == HostOutcome::Succeeded && _payload && _payload->outline.HasStorage())
             (void)_owner.AdoptPreparedSelectionOutlineOwner(std::move(_payload->outline), _payload->retiredReferenceOutline);
+#if defined(ENABLE_TESTS)
         if (_outputGate && outcome == HostOutcome::Succeeded && _payload && _payload->publication && _payload->publication->OutputAllocationBytes() != 0)
         {
             const auto bytes                       = _payload->output->Bytes();
@@ -278,6 +304,7 @@ private:
             _outputGate->publishedOutputBytes += bytes;
             ++_outputGate->publishedOutputs;
         }
+#endif
         if (outcome == HostOutcome::Failed)
             _owner._prompts->PostNotice(_owner._window.get(),
                                         kNoticeMessage,
@@ -295,9 +322,11 @@ private:
     const std::uint64_t _outlineLimit;
     const HistoryRestoreAuthority _authority;
     const std::optional<PanelWandAuthority> _panelAuthority;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<WandLayerHostTestGate> _gate;
     const std::shared_ptr<WandLayerHostTestGate> _outputGate;
     const DWORD _ownerThread;
+#endif
     JobTicket _originalOutputTicket;
     std::unique_ptr<WandCompositePayload, RetireWandCompositePayload> _payload;
 };
@@ -349,8 +378,10 @@ HRESULT Application::StartWandCompositeSelection(const HostWandCompositeNewInput
     HRESULT result = E_OUTOFMEMORY;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_wandLayerHostTestGate)
             _wandLayerHostTestGate->reservationBytes = envelope.cpuBytes;
+#endif
         std::unique_ptr<Job> job =
             std::make_unique<WandCompositeHostJob>(*this, _wandLayerHostStamp.value(), input, region, envelope, std::move(reservation), outline.value());
         JobTicket ticket;

@@ -1,12 +1,16 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include "Adjust.h"
 #include "ChromeHost.h"
 #include "ColorDisplayPublication.h"
 #include "ColorEditHistory.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ColorWorkTestGate.h"
+#endif
 #include "resource.h"
 
 #include <algorithm>
@@ -18,6 +22,7 @@
 #include <new>
 #include <utility>
 
+#if defined(ENABLE_TESTS)
 JobResult PassColorWorkTestGate(const std::shared_ptr<ColorWorkTestGate>& gate, ColorWorkTestKind kind, JobContext& context) noexcept
 {
     if (! gate || gate->kind != kind)
@@ -34,6 +39,7 @@ JobResult PassColorWorkTestGate(const std::shared_ptr<ColorWorkTestGate>& gate, 
     }
     return waited == WAIT_OBJECT_0 ? gate->releasedResult : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
 }
+#endif
 
 namespace
 {
@@ -91,7 +97,7 @@ std::optional<ColorDisplayPreviewMemory> ColorLookupMemory(const DocumentSession
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)
-#pragma warning(disable : 4625 4626)
+#pragma warning(disable : 4625 4626 5027)
 struct ColorPreviewPayload final : DeferredReleaseNode
 {
     std::optional<ColorDisplayPreviewInput> input;
@@ -100,13 +106,16 @@ struct ColorPreviewPayload final : DeferredReleaseNode
     std::optional<ColorEditJobInput> lookupInput;
     std::optional<ColorEditPreviewResult> lookupFallback;
     std::optional<ColorEditPreviewResult> lookupResult;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ColorWorkTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     ColorPreviewPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* value) noexcept { const std::unique_ptr<ColorPreviewPayload> owned(static_cast<ColorPreviewPayload*>(value)); };
     }
+#if defined(ENABLE_TESTS)
     ~ColorPreviewPayload()
     {
         if (gate && gate->kind == ColorWorkTestKind::Preview)
@@ -115,6 +124,7 @@ struct ColorPreviewPayload final : DeferredReleaseNode
             gate->payloadRetired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -143,9 +153,12 @@ public:
         : _owner(owner),
           _request(request),
           _stamp(stamp),
-          _retirement(retirement),
+          _retirement(retirement)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._colorWorkTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -154,6 +167,7 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
             return {}; // Admission selects this same record before owner capture and resume.
+#if defined(ENABLE_TESTS)
         if (! _gate || ! _gate->afterPreparation)
         {
             const auto result = PassColorWorkTestGate(_gate, ColorWorkTestKind::Preview, context);
@@ -162,6 +176,7 @@ public:
         }
         if (_gate && _gate->kind == ColorWorkTestKind::Preview && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         if (_request.lookupOnly)
         {
             _payload->lookupResult.emplace(RunColorEditPreviewJob(_payload->lookupInput.value(), context.executor, context.cancellation));
@@ -174,6 +189,7 @@ public:
                 std::move(_payload->input.value()), _payload->prepared.value(), context.executor, context.cancellation, {});
             _payload->input.reset();
         }
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->kind == ColorWorkTestKind::Preview)
             (void)SetEvent(_gate->computed.get());
         if (_gate && _gate->afterPreparation)
@@ -182,6 +198,7 @@ public:
             if (result.status != JobStatus::Finished)
                 return result;
         }
+#endif
         return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{};
     }
     bool DeferCompletion(JobResult completion, JobTicket ticket) noexcept override
@@ -191,7 +208,8 @@ public:
         try
         {
             _payload.reset(std::make_unique<ColorPreviewPayload>().release());
-            _payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            _payload->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             _payload->gate        = _gate;
             _payload->ownerThread = _ownerThread;
             if (_gate && _gate->kind == ColorWorkTestKind::Preview)
@@ -200,6 +218,7 @@ public:
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             if (_request.lookupOnly)
             {
                 auto input = _owner._session.PrepareColorEditPreview();
@@ -305,8 +324,10 @@ private:
     const ColorPreviewRequest _request;
     const PreviewStamp _stamp;
     const std::uint64_t _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ColorWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<ColorPreviewPayload, RetireColorPreviewPayload> _payload;
     HRESULT _captureError = S_OK;
 };
@@ -320,13 +341,16 @@ struct ColorHistogramPayload final : DeferredReleaseNode
 {
     std::optional<ColorEditJobInput> input;
     std::optional<ColorEditHistogramResult> result;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ColorWorkTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     ColorHistogramPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<ColorHistogramPayload> owned(static_cast<ColorHistogramPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~ColorHistogramPayload()
     {
         if (gate && gate->kind == ColorWorkTestKind::Histogram)
@@ -335,6 +359,7 @@ struct ColorHistogramPayload final : DeferredReleaseNode
             gate->payloadRetired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 struct RetireColorHistogramPayload final
@@ -360,9 +385,12 @@ public:
         : _owner(owner),
           _serial(serial),
           _opening(opening),
-          _retirement(retirement),
+          _retirement(retirement)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._colorWorkTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -371,6 +399,7 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
             return {};
+#if defined(ENABLE_TESTS)
         if (! _gate || ! _gate->afterPreparation)
         {
             const auto gate = PassColorWorkTestGate(_gate, ColorWorkTestKind::Histogram, context);
@@ -379,8 +408,10 @@ public:
         }
         if (_gate && _gate->kind == ColorWorkTestKind::Histogram && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         _payload->result.emplace(RunColorEditHistogramJob(_payload->input.value(), context.executor, context.cancellation));
         _payload->input.reset();
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->kind == ColorWorkTestKind::Histogram)
             (void)SetEvent(_gate->computed.get());
         if (_gate && _gate->afterPreparation)
@@ -389,6 +420,7 @@ public:
             if (gate.status != JobStatus::Finished)
                 return gate;
         }
+#endif
         return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{};
     }
     bool DeferCompletion(JobResult result, JobTicket ticket) noexcept override
@@ -398,7 +430,8 @@ public:
         try
         {
             _payload.reset(std::make_unique<ColorHistogramPayload>().release());
-            _payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            _payload->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             _payload->gate        = _gate;
             _payload->ownerThread = _ownerThread;
             if (_gate && _gate->kind == ColorWorkTestKind::Histogram)
@@ -407,6 +440,7 @@ public:
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             auto input = _owner._session.PrepareColorEditPreview();
             if (! input)
             {
@@ -468,8 +502,10 @@ private:
     const std::uint64_t _opening;
     const std::uint64_t _retirement;
     std::uint64_t _capturedGeneration = 0;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ColorWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<ColorHistogramPayload, RetireColorHistogramPayload> _payload;
     HRESULT _captureError = S_OK;
 };
@@ -569,8 +605,10 @@ std::int32_t Application::SubmitColorPreview(PreviewMailbox<ColorPreviewRequest>
         if (status >= 0)
         {
             _colorPreviewTicket = ticket;
+#if defined(ENABLE_TESTS)
             if (_colorWorkTestGate && _colorWorkTestGate->kind == ColorWorkTestKind::Preview)
                 _colorWorkTestGate->reservationBytes = memory->additionalBytes;
+#endif
         }
         return status;
     }
@@ -595,8 +633,10 @@ std::int32_t Application::SubmitColorHistogram() noexcept
         if (status >= 0)
         {
             _colorHistogramTicket = ticket;
+#if defined(ENABLE_TESTS)
             if (_colorWorkTestGate && _colorWorkTestGate->kind == ColorWorkTestKind::Histogram)
                 _colorWorkTestGate->reservationBytes = memory->additionalBytes;
+#endif
         }
         return status;
     }

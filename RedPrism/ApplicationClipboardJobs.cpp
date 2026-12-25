@@ -1,6 +1,8 @@
 #include "Application.h"
 #include "ChromeHost.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ClipboardWorkTestGate.h"
+#endif
 
 #include "ClipboardCommandWork.h"
 #include "ClipboardEncodingBudget.h"
@@ -23,6 +25,7 @@
 
 namespace
 {
+#if defined(ENABLE_TESTS)
 void TraceClipboardOwnerForTest(const char* boundary) noexcept
 {
     const DWORD saved  = GetLastError();
@@ -121,6 +124,7 @@ ClipboardTransfer::Observer ClipboardObserver(const std::shared_ptr<ClipboardWor
                     GetClipboardSequenceNumber());
     }};
 }
+#endif
 HRESULT ClipboardStatusError(ClipboardTransfer::Status status) noexcept
 {
     switch (status)
@@ -149,15 +153,17 @@ bool AddClipboardBytes(std::uint64_t& total, std::uint64_t bytes) noexcept
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)
-#pragma warning(disable : 4625 4626)
+#pragma warning(disable : 4625 4626 5027)
 struct ClipboardCopyPayload final : DeferredReleaseNode
 {
     // Final transfer destination remains empty until the original parent actually terminates/joins.
     std::shared_ptr<SharedPublicationMemory> memory;
     // During useful detached stages, this opaque proxy is backed by the original still-reserved job.
     std::shared_ptr<const void> outputLifetime;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ClipboardWorkTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     std::optional<ClipboardCommandInput> input;
     std::optional<PreparedClipboardCommand> publication;
     std::optional<PixelClipboard> clipboard;
@@ -177,6 +183,7 @@ struct ClipboardCopyPayload final : DeferredReleaseNode
         bytes   = (std::max)(retirement, kDeferredReleaseThreshold);
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<ClipboardCopyPayload> owned(static_cast<ClipboardCopyPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~ClipboardCopyPayload()
     {
         if (gate)
@@ -186,6 +193,7 @@ struct ClipboardCopyPayload final : DeferredReleaseNode
                 gate->retiredOwnerNodes.fetch_add(1);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -230,8 +238,10 @@ public:
           _kind(kind),
           _mirrorOnly(mirrorOnly),
           _retirement(retirement),
+#if defined(ENABLE_TESTS)
           _gate(owner._clipboardWorkTestGate),
           _ownerThread(GetCurrentThreadId()),
+#endif
           _resumeContext(resumeContext),
           _resumeDetached(resumeDetached)
     {
@@ -242,8 +252,10 @@ public:
             return {JobStatus::Failed, E_INVALIDARG};
         _payload.reset(std::make_unique<ClipboardCopyPayload>(_retirement).release());
         _payload->outputLifetime = lifetime;
-        _payload->gate           = _gate;
-        _payload->ownerThread    = _ownerThread;
+#if defined(ENABLE_TESTS)
+        _payload->gate        = _gate;
+        _payload->ownerThread = _ownerThread;
+#endif
         return {};
     }
 
@@ -254,12 +266,14 @@ public:
             return _error = E_ABORT;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captureReservationHeld = _gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes;
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->mergedAuthority = _owner._session.CaptureJobToken();
             if (! _payload->mergedAuthority)
                 return _error = E_ABORT;
@@ -299,14 +313,21 @@ public:
     }
     JobResult PrepareMergedSnapshot(JobContext& context)
     {
+#if defined(ENABLE_TESTS)
         return PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::MergedSnapshot, context);
+#else
+        (void)context;
+        return {};
+#endif
     }
 
     JobResult Run(JobContext& context) override
     {
         _cancellation = context.cancellation;
+#if defined(ENABLE_TESTS)
         if (_gate)
             _gate->workerShutdownEvent.store(context.shutdownEvent);
+#endif
         if (context.cancellation.IsCancelled())
             return {JobStatus::Cancelled};
         if (FAILED(_error))
@@ -315,8 +336,10 @@ public:
         {
             case Phase::Capture: return {}; // owner capture only after the whole reservation has been acquired
             case Phase::PreparePrivate:
+#if defined(ENABLE_TESTS)
                 if (const auto result = PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::CopyCaptured, context); result.status != JobStatus::Finished)
                     return result;
+#endif
                 // This sequence belongs to the copied source, before encoding and every retry. Never sample it in
                 // owner completion after a worker's temporary clipboard owner window has been destroyed.
                 _payload->sourceSequence = GetClipboardSequenceNumber();
@@ -329,11 +352,17 @@ public:
                 }
                 if (context.cancellation.IsCancelled())
                     return {JobStatus::Cancelled};
+#if defined(ENABLE_TESTS)
                 return PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::CopyPrepared, context);
+#else
+                return {};
+#endif
             case Phase::Encode:
+#if defined(ENABLE_TESTS)
                 if (const auto result = PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::CopyPrivateApplied, context);
                     result.status != JobStatus::Finished)
                     return result;
+#endif
                 if (! _payload->clipboard)
                     return {}; // a no-paint Cut without a prior private copy has no mirror
                 _transferStatus = ClipboardTransfer::Prepare(_payload->clipboard->image,
@@ -341,23 +370,42 @@ public:
                                                              _payload->sourceSequence,
                                                              _payload->transfer,
                                                              context.cancellation,
+#if defined(ENABLE_TESTS)
                                                              ClipboardObserver(_gate),
+#else
+                                                             {},
+#endif
                                                              _payload->key);
                 if (_transferStatus == ClipboardTransfer::Status::Ok)
                     _payload->binding = _payload->transfer.ContentBinding();
                 if (_transferStatus == ClipboardTransfer::Status::Cancelled)
                     return {JobStatus::Cancelled};
+#if defined(ENABLE_TESTS)
                 return PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::CopyEncoded, context);
+#else
+                return {};
+#endif
             case Phase::Publish:
                 ++_attempts;
-                _payload->offered = ClipboardTransfer::Publish(_payload->transfer, context.cancellation, ClipboardObserver(_gate));
+                _payload->offered = ClipboardTransfer::Publish(_payload->transfer,
+                                                               context.cancellation,
+#if defined(ENABLE_TESTS)
+                                                               ClipboardObserver(_gate)
+#else
+                                                               {}
+#endif
+                );
                 if (_payload->offered.status == ClipboardTransfer::Status::Cancelled)
                     return {JobStatus::Cancelled};
+#if defined(ENABLE_TESTS)
                 // CopyPublished also gates fault tests after a failed attempt. A successful-publication gate
                 // must not release on a Busy attempt, before the original ticket's bounded retry has published.
                 if (_payload->offered.status == ClipboardTransfer::Status::Ok && _gate && _gate->phase == ClipboardWorkPhase::CopyPublicationSucceeded)
                     return PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::CopyPublicationSucceeded, context);
                 return PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::CopyPublished, context);
+#else
+                return {};
+#endif
             case Phase::Done: return {};
         }
         return {JobStatus::Failed, E_UNEXPECTED};
@@ -372,17 +420,21 @@ public:
             switch (_phase)
             {
                 case Phase::Capture:
+#if defined(ENABLE_TESTS)
                     if (_gate)
                     {
                         _gate->captureReservationHeld = _gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes;
                         if (_gate->throwCaptureFailure)
                             throw std::bad_alloc{};
                     }
+#endif
                     _payload.reset(new ClipboardCopyPayload(_retirement));
+#if defined(ENABLE_TESTS)
                     _payload->gate        = _gate;
                     _payload->ownerThread = _ownerThread;
-                    _payload->clipboard   = _owner._session.Clipboard();
-                    _payload->resolution  = _owner._session.Document()->resolution;
+#endif
+                    _payload->clipboard  = _owner._session.Clipboard();
+                    _payload->resolution = _owner._session.Document()->resolution;
                     if (! _mirrorOnly)
                     {
                         auto input = _owner._session.PrepareClipboardCommandInput(_kind);
@@ -518,8 +570,10 @@ private:
     const ClipboardCommandKind _kind;
     const bool _mirrorOnly;
     const std::uint64_t _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ClipboardWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     void* const _resumeContext;
     bool (*const _resumeDetached)(void*, JobTicket) noexcept;
     std::unique_ptr<ClipboardCopyPayload, RetireClipboardCopy> _payload;
@@ -589,12 +643,14 @@ private:
     }
     HRESULT CaptureDetachedReadback(Raster& image) noexcept override
     {
+#if defined(ENABLE_TESTS)
         if (auto* payload = _copy.ReadbackReleaseAggregate(); payload && payload->gate)
         {
             ++payload->gate->detachedCaptures;
             payload->gate->utilityReleasedBeforeEncoding =
                 _owner._gpuWork.LentCount() == 0 && _owner._composition.UtilitySurfaceBytes() == 0 && ReadbackGraphicsRetiredOwner();
         }
+#endif
         return _copy.CaptureMergedPixels(image);
     }
     JobResult ProcessReadback(Raster& image, JobContext& context) override
@@ -667,12 +723,14 @@ HRESULT Application::StartClipboardMerged() noexcept
     HRESULT error = E_OUTOFMEMORY;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_clipboardWorkTestGate)
         {
             _clipboardWorkTestGate->reservationBytes = envelope.cpuBytes;
             if (_clipboardWorkTestGate->throwAdmissionFailure)
                 throw std::bad_alloc{};
         }
+#endif
         std::unique_ptr<Job> job = std::make_unique<ClipboardMergedJob>(*this, *_clipboardStamp, full, envelope, std::move(reservation));
         JobTicket ticket;
         error = static_cast<HRESULT>(_jobs.Submit(job,
@@ -713,28 +771,45 @@ public:
         : _owner(owner),
           _invocation(owner._sizeInvocation),
           _documentSerial(owner._session.DocumentSerial()),
-          _session(owner._session.ClipboardSessionIdentity()),
+          _session(owner._session.ClipboardSessionIdentity())
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._clipboardWorkTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
     {
         _cancellation = context.cancellation;
+#if defined(ENABLE_TESTS)
         if (_gate)
             _gate->workerShutdownEvent.store(context.shutdownEvent);
+#endif
         if (context.cancellation.IsCancelled())
             return {JobStatus::Cancelled};
         if (FAILED(_error))
             return {JobStatus::Failed, _error};
         ++_attempts;
-        _status = ClipboardTransfer::Inspect(kMaxLayerPixels, _inspection, context.cancellation, ClipboardObserver(_gate));
+        _status = ClipboardTransfer::Inspect(kMaxLayerPixels,
+                                             _inspection,
+                                             context.cancellation,
+#if defined(ENABLE_TESTS)
+                                             ClipboardObserver(_gate)
+#else
+                                             {}
+#endif
+        );
         if (_status == ClipboardTransfer::Status::Cancelled)
             return {JobStatus::Cancelled};
         // A retry has no settled metadata yet. Keep the test boundary at the successful inspection or final refusal.
         if (_status == ClipboardTransfer::Status::Busy && _attempts < 6)
             return {};
+#if defined(ENABLE_TESTS)
         return PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::PrefillInspected, context);
+#else
+        return {};
+#endif
     }
     bool DeferCompletion(JobResult result, JobTicket ticket) noexcept override
     {
@@ -776,8 +851,10 @@ private:
     Application& _owner; // fixed metadata on the worker; owner validation/application only
     const std::uint64_t _invocation, _documentSerial;
     const Guid _session;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ClipboardWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     ClipboardTransfer::Inspection _inspection;
     CancelToken _cancellation;
     ClipboardTransfer::Status _status = ClipboardTransfer::Status::Invalid;
@@ -842,12 +919,14 @@ HRESULT Application::StartClipboardCopy(bool cut) noexcept
     HRESULT error = E_OUTOFMEMORY;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_clipboardWorkTestGate)
         {
             _clipboardWorkTestGate->reservationBytes = memory;
             if (_clipboardWorkTestGate->throwAdmissionFailure)
                 throw std::bad_alloc{};
         }
+#endif
         std::unique_ptr<Job> job = std::make_unique<ClipboardCopyJob>(*this, *_clipboardStamp, kind, mirrorOnly, retirement);
         JobTicket ticket;
         error = static_cast<HRESULT>(_jobs.Submit(job, {JobClass::Commit, _session.DocumentSerial(), memory}, ticket));
@@ -877,11 +956,13 @@ namespace
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)
-#pragma warning(disable : 4625 4626)
+#pragma warning(disable : 4625 4626 5027)
 struct ClipboardPastePayload final : DeferredReleaseNode
 {
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ClipboardWorkTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     std::optional<ClipboardPasteInput> input;
     std::optional<PreparedClipboardPaste> publication;
     ClipboardTransfer::ImageCopy imageBytes;
@@ -891,6 +972,7 @@ struct ClipboardPastePayload final : DeferredReleaseNode
         bytes   = (std::max)(retirement, kDeferredReleaseThreshold);
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<ClipboardPastePayload> owned(static_cast<ClipboardPastePayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~ClipboardPastePayload()
     {
         if (gate)
@@ -900,6 +982,7 @@ struct ClipboardPastePayload final : DeferredReleaseNode
                 gate->retiredOwnerNodes.fetch_add(1);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -940,8 +1023,10 @@ public:
           _binding(std::move(binding)),
           _captureSerial(owner._session.ClipboardSerial()),
           _retirement(retirement),
+#if defined(ENABLE_TESTS)
           _gate(owner._clipboardWorkTestGate),
           _ownerThread(GetCurrentThreadId()),
+#endif
           _privateOrigin(privatePreference),
           _attempts(attempts)
     {
@@ -950,20 +1035,32 @@ public:
     JobResult Run(JobContext& context) override
     {
         _cancellation = context.cancellation;
+#if defined(ENABLE_TESTS)
         if (_gate)
             _gate->workerShutdownEvent.store(context.shutdownEvent);
+#endif
         if (context.cancellation.IsCancelled())
             return {JobStatus::Cancelled};
         if (FAILED(_error))
             return {JobStatus::Failed, _error};
         if (! _payload)
             return {}; // admitted owner capture precedes encoded/decoded/history allocations
+#if defined(ENABLE_TESTS)
         if (const auto result = PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::PasteCaptured, context); result.status != JobStatus::Finished)
             return result;
+#endif
         if (! _privateOrigin)
         {
             ++_attempts;
-            _status = ClipboardTransfer::Copy(_inspection, _payload->imageBytes, context.cancellation, ClipboardObserver(_gate));
+            _status = ClipboardTransfer::Copy(_inspection,
+                                              _payload->imageBytes,
+                                              context.cancellation,
+#if defined(ENABLE_TESTS)
+                                              ClipboardObserver(_gate)
+#else
+                                              {}
+#endif
+            );
             if (_status == ClipboardTransfer::Status::Busy)
                 return {}; // suspend the same input/ticket/reservation for the remaining acquisition attempts
             if (_status != ClipboardTransfer::Status::Ok)
@@ -984,8 +1081,10 @@ public:
                                                                            : JobResult{JobStatus::Failed, ClipboardStatusError(_status)};
             }
         }
+#if defined(ENABLE_TESTS)
         if (const auto result = PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::PasteCopied, context); result.status != JobStatus::Finished)
             return result;
+#endif
         auto publication =
             DocumentSession::PrepareClipboardPastePublication(std::move(_payload->input.value()), _privateOrigin, _payload->decoded, context.cancellation);
         _payload->input.reset(); // worker-only retirement of input graph not retained by the publication
@@ -995,7 +1094,11 @@ public:
             return {JobStatus::Failed, E_INVALIDARG};
         _payload->publication.emplace(std::move(publication.value()));
         _prepared = true;
+#if defined(ENABLE_TESTS)
         return PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::PastePrepared, context);
+#else
+        return {};
+#endif
     }
 
     bool DeferCompletion(JobResult result, JobTicket ticket) noexcept override
@@ -1011,12 +1114,14 @@ public:
         }
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captureReservationHeld = _gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes;
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             // Seal clipboard dimensions/retirement owners against the metadata used for this admission.
             if (_owner._session.ClipboardSerial() != _captureSerial ||
                 (_privateOrigin && (_key.serial != _captureSerial || _key.session != _owner._session.ClipboardSessionIdentity().bytes)))
@@ -1025,9 +1130,11 @@ public:
                 return false;
             }
             _payload.reset(new ClipboardPastePayload(_retirement));
+#if defined(ENABLE_TESTS)
             _payload->gate        = _gate;
             _payload->ownerThread = _ownerThread;
-            auto input            = _owner._session.PrepareClipboardPasteInput();
+#endif
+            auto input = _owner._session.PrepareClipboardPasteInput();
             if (! input)
             {
                 _error = E_ABORT;
@@ -1103,8 +1210,10 @@ private:
     const ClipboardReceipt::Key _key;
     const std::optional<ClipboardFingerprint::Binding> _binding;
     const std::uint64_t _captureSerial, _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ClipboardWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<ClipboardPastePayload, RetireClipboardPaste> _payload;
     CancelToken _cancellation;
     HRESULT _error                    = S_OK;
@@ -1129,20 +1238,26 @@ public:
           _binding(owner._clipboardBinding),
           _preferredSequence(owner._clipboardSequence),
           _pixelBudget(pixelBudget),
-          _hasPrivate(owner._session.Clipboard().has_value()),
+          _hasPrivate(owner._session.Clipboard().has_value())
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._clipboardWorkTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
     {
         _cancellation = context.cancellation;
+#if defined(ENABLE_TESTS)
         if (_gate)
             _gate->workerShutdownEvent.store(context.shutdownEvent);
+#endif
         if (context.cancellation.IsCancelled())
             return {JobStatus::Cancelled};
         if (FAILED(_error))
             return {JobStatus::Failed, _error};
+#if defined(ENABLE_TESTS)
         if (const auto result = PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::PasteProbe, context); result.status != JobStatus::Finished)
             return result;
         // Preserve the current private preference on a pre-Empty mirror failure. This worker samples the
@@ -1158,20 +1273,38 @@ public:
                         static_cast<unsigned long>(sampledSequence),
                         _gate->forcedBusyAttempts.load(),
                         _gate->openAttempts.load());
+#else
+        const auto sampledSequence = GetClipboardSequenceNumber();
+#endif
         // Zero is an unavailable sequence query, and also our "inspect the OS" sentinel. It cannot
         // prove that private pixels match the OS clipboard. Continue through ordinary Inspect/retry.
         if (_hasPrivate && _preferredSequence != 0 && sampledSequence == _preferredSequence)
         {
             _privatePreference = true;
             _status            = ClipboardTransfer::Status::Ok;
+#if defined(ENABLE_TESTS)
             return PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::PasteInspected, context);
+#else
+            return {};
+#endif
         }
         ++_attempts;
-        _status = ClipboardTransfer::Inspect(_pixelBudget, _inspection, context.cancellation, ClipboardObserver(_gate), &_availability);
+        _status = ClipboardTransfer::Inspect(_pixelBudget,
+                                             _inspection,
+                                             context.cancellation,
+#if defined(ENABLE_TESTS)
+                                             ClipboardObserver(_gate),
+#else
+                                             {},
+#endif
+                                             &_availability);
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->phase == ClipboardWorkPhase::PasteProbe)
             TraceClipboardOwnerForTest("after-inspect");
+#endif
         if (_status == ClipboardTransfer::Status::Cancelled)
             return {JobStatus::Cancelled};
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->phase == ClipboardWorkPhase::PasteProbe)
             std::printf("DIAG clipboard-probe inspected attempt=%u status=%u observed=%d image=%d sequence=%lu "
                         "forced=%u opens=%u\n",
@@ -1182,16 +1315,25 @@ public:
                         static_cast<unsigned long>(_availability.sequence),
                         _gate->forcedBusyAttempts.load(),
                         _gate->openAttempts.load());
+#endif
         if (_availability.observed && ! _availability.hasImageFormats)
         {
             _privatePreference = _hasPrivate; // legacy no-image fall-through; malformed images do not fall through
             _empty             = ! _hasPrivate;
+#if defined(ENABLE_TESTS)
             return PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::PasteInspected, context);
+#else
+            return {};
+#endif
         }
         if (_status == ClipboardTransfer::Status::Busy)
             return {}; // no owned inspection exists yet; retry before the inspected boundary
+#if defined(ENABLE_TESTS)
         return _status == ClipboardTransfer::Status::Ok ? PassClipboardGate(_gate, _ownerThread, ClipboardWorkPhase::PasteInspected, context)
                                                         : JobResult{JobStatus::Failed, ClipboardStatusError(_status)};
+#else
+        return _status == ClipboardTransfer::Status::Ok ? JobResult{} : JobResult{JobStatus::Failed, ClipboardStatusError(_status)};
+#endif
     }
     bool DeferCompletion(JobResult result, JobTicket ticket) noexcept override
     {
@@ -1257,8 +1399,10 @@ private:
     const std::uint32_t _preferredSequence;
     const std::int64_t _pixelBudget;
     const bool _hasPrivate;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ClipboardWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     ClipboardTransfer::Inspection _inspection;
     ClipboardTransfer::Availability _availability;
     CancelToken _cancellation;
@@ -1305,12 +1449,14 @@ HRESULT Application::SubmitClipboardPaste(HistoryWorkStamp stamp,
         return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
     try
     {
+#if defined(ENABLE_TESTS)
         if (_clipboardWorkTestGate)
         {
             _clipboardWorkTestGate->reservationBytes = memory;
             if (_clipboardWorkTestGate->throwMainAdmissionFailure)
                 throw std::bad_alloc{};
         }
+#endif
         std::unique_ptr<Job> job = std::make_unique<ClipboardPasteJob>(
             *this, stamp, std::move(authority), std::move(inspection), privatePreference, key, std::move(binding), attempts, held + memory * 2);
         JobTicket ticket;
@@ -1343,12 +1489,14 @@ HRESULT Application::StartClipboardPaste() noexcept
     HRESULT error = E_OUTOFMEMORY;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_clipboardWorkTestGate)
         {
             _clipboardWorkTestGate->probeReservationBytes = 2ull * 1024 * 1024 + sizeof(ClipboardPasteProbeJob);
             if (_clipboardWorkTestGate->throwAdmissionFailure)
                 throw std::bad_alloc{};
         }
+#endif
         std::unique_ptr<Job> job = std::make_unique<ClipboardPasteProbeJob>(*this, *_clipboardStamp, pixels);
         JobTicket ticket;
         error =

@@ -6,10 +6,14 @@
 #include "ImageImportHistory.h"
 #include "ProjectLoadWork.h"
 #include "Resources.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.ProjectOpenTestGate.h"
+#endif
 #include "resource.h"
 
+#if defined(ENABLE_TESTS)
 #include "Tests/Support/Support.Tests.DocumentFixture.h"
+#endif
 
 #include <array>
 #include <cstdio>
@@ -37,14 +41,17 @@ struct ProjectOpenPayload final : DeferredReleaseNode
     ProjectLoadProbeResult probed;
     ProjectLoadResult loaded;
     std::optional<PreparedImageImport> publication;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<ProjectOpenTestGate> gate;
     DWORD ownerThread = 0;
-    bool decode       = false;
+#endif
+    bool decode = false;
     ProjectOpenPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<ProjectOpenPayload> owned(static_cast<ProjectOpenPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~ProjectOpenPayload()
     {
         if (gate && decode)
@@ -53,6 +60,7 @@ struct ProjectOpenPayload final : DeferredReleaseNode
             gate->retired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -85,17 +93,22 @@ public:
         : _owner(owner),
           _stamp(stamp),
           _generation(generation),
-          _limits(limits),
+          _limits(limits)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._projectOpenTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
         _authority = owner._session.CaptureImageImportAuthority();
         _payload.reset(std::make_unique<ProjectOpenPayload>().release());
-        _payload->bytes       = (std::max)(retirement, kDeferredReleaseThreshold);
-        _payload->path        = std::move(path);
+        _payload->bytes = (std::max)(retirement, kDeferredReleaseThreshold);
+        _payload->path  = std::move(path);
+#if defined(ENABLE_TESTS)
         _payload->gate        = _gate;
         _payload->ownerThread = _ownerThread;
-        _payload->decode      = _limits.has_value();
+#endif
+        _payload->decode = _limits.has_value();
     }
 
     JobResult Run(JobContext& context) override
@@ -104,6 +117,7 @@ public:
             return {JobStatus::Cancelled};
         if (_limits && ! _snapshotReady)
             return {};
+#if defined(ENABLE_TESTS)
         const auto phase = _limits ? ProjectOpenTestPhase::Decode : ProjectOpenTestPhase::Probe;
         if (_gate && _gate->phase == phase && ! _gate->afterPreparation)
         {
@@ -113,6 +127,7 @@ public:
         }
         if (_gate && _gate->phase == phase && ! _gate->afterPreparation && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         if (context.cancellation.IsCancelled())
             return {JobStatus::Cancelled};
         if (_limits)
@@ -123,6 +138,7 @@ public:
             if (_status == ProjectIoStatus::Ok && ! context.cancellation.IsCancelled())
             {
                 DocumentHistory::PrepareObserver observer;
+#if defined(ENABLE_TESTS)
                 if (_gate && _gate->throwHistoryStage)
                     observer = {[](void* opaque, DocumentHistory::PrepareStage stage)
                     {
@@ -134,6 +150,7 @@ public:
                         }
                     },
                                 _gate.get()};
+#endif
                 _payload->publication = DocumentSession::PrepareDocumentReplacementPublication(_authority,
                                                                                                std::move(_payload->source),
                                                                                                std::move(_payload->history),
@@ -151,6 +168,7 @@ public:
             _status          = _payload->probed.status;
             _version         = _payload->probed.formatVersion;
         }
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->phase == phase && _gate->afterPreparation)
         {
             const auto result = PassGate(context);
@@ -159,6 +177,7 @@ public:
         }
         if (_gate && _gate->phase == phase && _gate->afterPreparation && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         return context.cancellation.IsCancelled() || _status == ProjectIoStatus::Cancelled ? JobResult{JobStatus::Cancelled} : JobResult{};
     }
 
@@ -168,12 +187,14 @@ public:
             return false;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captureReservationHeld = _gate->decodeReservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() == _gate->decodeReservationBytes;
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->source  = _owner._session.Document();
             _payload->history = _owner._session.history.CaptureState();
             _snapshotReady    = true;
@@ -267,6 +288,7 @@ private:
                _owner._activeHostRequest->documentSerial == _stamp.documentSerial && _owner._session.DocumentSerial() == _stamp.documentSerial &&
                _owner._session.Generation() == _generation && _owner._session.CanApplyImageImport(_authority);
     }
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         if (! ResetEvent(_gate->release.get()))
@@ -280,14 +302,17 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     Application& _owner; // owner callbacks only; both workers read only owned immutable input
     const HistoryWorkStamp _stamp;
     const std::uint64_t _generation;
     ImageImportAuthority _authority;
     std::unique_ptr<ProjectOpenPayload, RetireProjectOpenPayload> _payload;
     const std::optional<ProjectLoadLimits> _limits;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<ProjectOpenTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     bool _snapshotReady     = false;
     HRESULT _captureError   = S_OK;
     ProjectIoStatus _status = ProjectIoStatus::Invalid;
@@ -324,18 +349,22 @@ HRESULT Application::SubmitProjectOpen(HistoryWorkStamp stamp, std::uint64_t gen
         if (memory > maximum / 4 || memory * 4 > maximum - retirement)
             return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
         retirement += memory * 4;
+#if defined(ENABLE_TESTS)
         if (_projectOpenTestGate && _projectOpenTestGate->throwAdmissionFailure &&
             (_projectOpenTestGate->admissionFailurePath.empty() || _projectOpenTestGate->admissionFailurePath == path) &&
             _projectOpenTestGate->phase == (limits ? ProjectOpenTestPhase::Decode : ProjectOpenTestPhase::Probe))
             throw std::bad_alloc{};
+#endif
         std::unique_ptr<Job> job = std::make_unique<ProjectOpenJob>(*this, stamp, generation, std::move(path), limits, retirement);
         JobTicket ticket;
         const auto result = static_cast<HRESULT>(_jobs.Submit(job, {JobClass::Io, 0, memory}, ticket));
         if (SUCCEEDED(result))
         {
             _projectOpenTicket = ticket;
+#if defined(ENABLE_TESTS)
             if (_projectOpenTestGate && limits)
                 _projectOpenTestGate->decodeReservationBytes = memory;
+#endif
         }
         return result;
     }

@@ -181,6 +181,7 @@ public:
         _cursor.reset();
         return true; // Exclusion uses terminal state, so cancellation does not need a wrapping revision.
     }
+#if defined(ENABLE_TESTS)
     [[nodiscard]] bool SetRevisionForTest(std::uint64_t revision) noexcept
     {
         if (! ActiveOwner() || ! revision || revision < _key.revision)
@@ -188,6 +189,7 @@ public:
         _key.revision = revision;
         return true;
     }
+#endif
 
 private:
     enum class State : std::uint8_t

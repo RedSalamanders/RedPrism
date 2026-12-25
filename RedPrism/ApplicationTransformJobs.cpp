@@ -3,7 +3,9 @@
 #include "DuplicateOpeningWork.h"
 #include "FloatingMergeWork.h"
 #include "FloatingOpeningWork.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.TransformWorkTestGate.h"
+#endif
 #include "TransformCancellationWork.h"
 #include "TransformCommitWork.h"
 #include "resource.h"
@@ -45,13 +47,16 @@ struct Application::TransformRestoreOwner final : DeferredReleaseNode
 {
     std::shared_ptr<PreparedFloatingRestore> restore;
     std::shared_ptr<PreparedDuplicateRestore> duplicateRestore;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<TransformWorkTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     TransformRestoreOwner() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* value) noexcept { const std::unique_ptr<TransformRestoreOwner> owned(static_cast<TransformRestoreOwner*>(value)); };
     }
+#if defined(ENABLE_TESTS)
     ~TransformRestoreOwner()
     {
         if (gate)
@@ -60,6 +65,7 @@ struct Application::TransformRestoreOwner final : DeferredReleaseNode
             gate->restoreRetired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -91,13 +97,16 @@ class Application::TransformJob final : public Job
         std::optional<PreparedTransformCancellation> cancelled;
         std::shared_ptr<TransformRestoreOwner> openingOwner;
         std::shared_ptr<TransformRestoreOwner> restoreOwner;
+#if defined(ENABLE_TESTS)
         std::shared_ptr<TransformWorkTestGate> gate;
         DWORD ownerThread = 0;
+#endif
         Payload() noexcept
         {
             bytes   = kDeferredReleaseThreshold;
             destroy = [](DeferredReleaseNode* value) noexcept { const std::unique_ptr<Payload> owned(static_cast<Payload*>(value)); };
         }
+#if defined(ENABLE_TESTS)
         ~Payload()
         {
             if (gate)
@@ -106,6 +115,7 @@ class Application::TransformJob final : public Job
                 gate->retired.store(true);
             }
         }
+#endif
     };
 #pragma warning(pop)
 
@@ -123,10 +133,13 @@ public:
           _stamp(stamp),
           _authority(owner._session.CaptureImageImportAuthority()),
           _revision(owner._session.TransformDraftRevision()),
-          _retirement(retirement),
+          _retirement(retirement)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._transformWorkTestGate && static_cast<TransformWorkKind>(owner._transformWorkTestGate->kind) == kind ? owner._transformWorkTestGate
                                                                                                                            : nullptr),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
 
@@ -136,6 +149,7 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
             return {}; // Every capture/allocation follows the complete reservation.
+#if defined(ENABLE_TESTS)
         if (_gate && ! _gate->afterPreparation)
         {
             const auto result = PassGate(context);
@@ -154,6 +168,9 @@ public:
             }
         },
                                                         _gate.get()};
+#else
+        const DocumentHistory::PrepareObserver observer{};
+#endif
         if (_kind == TransformWorkKind::OpenFloating)
         {
             _payload->opening.emplace(DocumentSession::PrepareFloatingOpeningPublication(
@@ -162,10 +179,12 @@ public:
             if (_payload->opening->publication)
             {
                 std::unique_ptr<TransformRestoreOwner, RetireTransformOwner<TransformRestoreOwner>> node(std::make_unique<TransformRestoreOwner>().release());
-                node->bytes            = (std::max)(_retirement, kDeferredReleaseThreshold);
-                node->restore          = _payload->opening->publication->Restoration();
-                node->gate             = _gate;
-                node->ownerThread      = _ownerThread;
+                node->bytes   = (std::max)(_retirement, kDeferredReleaseThreshold);
+                node->restore = _payload->opening->publication->Restoration();
+#if defined(ENABLE_TESTS)
+                node->gate        = _gate;
+                node->ownerThread = _ownerThread;
+#endif
                 _payload->openingOwner = std::shared_ptr<TransformRestoreOwner>(std::move(node));
             }
         }
@@ -179,8 +198,10 @@ public:
                 std::unique_ptr<TransformRestoreOwner, RetireTransformOwner<TransformRestoreOwner>> node(std::make_unique<TransformRestoreOwner>().release());
                 node->bytes            = (std::max)(_retirement, kDeferredReleaseThreshold);
                 node->duplicateRestore = _payload->duplicated->publication->Restoration();
-                node->gate             = _gate;
-                node->ownerThread      = _ownerThread;
+#if defined(ENABLE_TESTS)
+                node->gate        = _gate;
+                node->ownerThread = _ownerThread;
+#endif
                 _payload->openingOwner = std::shared_ptr<TransformRestoreOwner>(std::move(node));
             }
         }
@@ -203,12 +224,14 @@ public:
                 DocumentSession::PrepareTransformCommitPublication(std::move(_payload->commitInput.value()), context.executor, context.cancellation, observer));
             _payload->commitInput.reset();
         }
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->afterPreparation)
         {
             const auto result = PassGate(context);
             if (result.status != JobStatus::Finished)
                 return result;
         }
+#endif
         return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{};
     }
 
@@ -218,16 +241,20 @@ public:
             return false;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captureReservationHeld = _gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() == _gate->reservationBytes;
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload.reset(std::make_unique<Payload>().release());
-            _payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            _payload->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             _payload->gate        = _gate;
             _payload->ownerThread = _ownerThread;
+#endif
             if (_kind == TransformWorkKind::OpenFloating)
             {
                 auto input = _owner._session.PrepareFloatingOpeningInput();
@@ -398,6 +425,7 @@ public:
     }
 
 private:
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         _gate->visits.fetch_add(1);
@@ -409,6 +437,7 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     bool Current() const noexcept
     {
         return ! _owner._shutdownStarted &&
@@ -423,8 +452,10 @@ private:
     const ImageImportAuthority _authority;
     const std::uint64_t _revision;
     const std::uint64_t _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<TransformWorkTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<Payload, RetireTransformOwner<Payload>> _payload;
     HRESULT _captureError = S_OK;
 };
@@ -509,16 +540,20 @@ HRESULT Application::StartTransformWork(TransformWorkKind kind) noexcept
     HRESULT result = E_OUTOFMEMORY;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_transformWorkTestGate && static_cast<TransformWorkKind>(_transformWorkTestGate->kind) == kind && _transformWorkTestGate->throwAdmissionFailure)
             throw std::bad_alloc{};
+#endif
         std::unique_ptr<Job> job = std::make_unique<TransformJob>(*this, kind, _transformWorkStamp.value(), held + whole * 2);
         JobTicket ticket;
         result = static_cast<HRESULT>(_jobs.Submit(job, {JobClass::Commit, _session.DocumentSerial(), whole}, ticket));
         if (SUCCEEDED(result))
         {
             _transformWorkTicket = ticket;
+#if defined(ENABLE_TESTS)
             if (_transformWorkTestGate && static_cast<TransformWorkKind>(_transformWorkTestGate->kind) == kind)
                 _transformWorkTestGate->reservationBytes = whole;
+#endif
         }
     }
     catch (const std::bad_alloc&)

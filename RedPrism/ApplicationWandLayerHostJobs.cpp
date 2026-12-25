@@ -1,7 +1,9 @@
 #include "Application.h"
 #include "ChromeHost.h"
 
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.WandLayerHostTestGate.h"
+#endif
 #include "SharedPublicationMemory.h"
 #include "WandLayerSelectionWork.h"
 #include "resource.h"
@@ -33,13 +35,16 @@ struct WandLayerHostPayload final : DeferredReleaseNode
     std::uint64_t outlineBytes = 0;
     std::vector<CanvasOverlay::OutlineLoop> retiredReferenceOutline;
     WandFailure failure = WandFailure::None;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<WandLayerHostTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     WandLayerHostPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<WandLayerHostPayload> owned(static_cast<WandLayerHostPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~WandLayerHostPayload()
     {
         if (gate)
@@ -48,6 +53,7 @@ struct WandLayerHostPayload final : DeferredReleaseNode
             gate->retired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -107,11 +113,14 @@ public:
           _outlineLimit(outlineLimit),
           _source(source),
           _authority(owner._session.CaptureHistoryRestoreAuthority()),
-          _panelAuthority(request.panelOpening ? owner._session.CapturePanelWandAuthority() : std::nullopt),
+          _panelAuthority(request.panelOpening ? owner._session.CapturePanelWandAuthority() : std::nullopt)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._wandLayerHostTestGate),
           _outputGate(owner._wandOutputLifetimeTestGate),
           _ownerThread(GetCurrentThreadId()),
           _trace(owner._traceWandForTest)
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -120,18 +129,21 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
         {
-            auto payload         = std::make_unique<WandLayerHostPayload>();
-            payload->temporary   = SharedPublicationMemory::CreateForWork();
-            payload->output      = SharedPublicationMemory::CreateForWork();
-            payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            auto payload       = std::make_unique<WandLayerHostPayload>();
+            payload->temporary = SharedPublicationMemory::CreateForWork();
+            payload->output    = SharedPublicationMemory::CreateForWork();
+            payload->bytes     = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             payload->gate        = _gate;
             payload->ownerThread = _ownerThread;
+#endif
             _payload.reset(payload.release());
             return {}; // Complete admission and worker allocation precede immutable owner capture.
         }
         if (! _payload->input)
             return {JobStatus::Failed, E_UNEXPECTED};
         DocumentHistory::PrepareObserver observer;
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->throwHistoryStage)
             observer = {[](void* opaque, DocumentHistory::PrepareStage stage)
             {
@@ -143,13 +155,16 @@ public:
                 }
             },
                         _gate.get()};
+#endif
         _payload->publication = DocumentSession::PrepareWandLayerSelectionPublication(
             std::move(_payload->input.value()), &_payload->failure, context.cancellation, observer, nullptr, _payload->output);
+#if defined(ENABLE_TESTS)
         if (_trace)
             std::printf("WAND WORKER publication=%d failure=%u cancelled=%d\n",
                         _payload->publication.has_value(),
                         static_cast<unsigned int>(_payload->failure),
                         context.cancellation.IsCancelled());
+#endif
         if (context.cancellation.IsCancelled() || _payload->failure == WandFailure::Cancelled)
             return {JobStatus::Cancelled};
         if (! _payload->publication)
@@ -164,15 +179,18 @@ public:
             auto outline = PreparedSelectionOutline::Prepare(std::move(source), _payload->output, context.cancellation);
             if (! outline)
                 return context.cancellation.IsCancelled() ? JobResult{JobStatus::Cancelled} : JobResult{JobStatus::Failed, E_OUTOFMEMORY};
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->outlinePreparedOffOwner.store(GetCurrentThreadId() != _ownerThread);
                 const auto& points = outline->Points();
                 _gate->preparedPointBuffer.store(! points.empty() && ! points[0].empty() ? points[0].data() : nullptr);
             }
+#endif
             _payload->outlineBytes = outline->DeclaredOutputBytes();
             _payload->outline      = std::move(outline.value());
         }
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->hold)
         {
             _gate->visits.fetch_add(1);
@@ -184,6 +202,7 @@ public:
                 return {JobStatus::Cancelled};
             return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         }
+#endif
         return {};
     }
     bool DeferCompletion(JobResult result, JobTicket ticket) noexcept override
@@ -193,30 +212,36 @@ public:
         try
         {
             _captureAttempted = true;
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->reservationHeld.store(_gate->reservationBytes != 0 && _owner._jobs.ReservedMemoryBytes() >= _gate->reservationBytes);
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             _payload->input =
                 (_source != LayerSelectionSource::ColorMatch ? _owner._session.PrepareLoadedLayerSelectionInput(_source == LayerSelectionSource::MaskDark)
                  : _request.panelOpening
                      ? _owner._session.PreparePanelWandLayerSelectionInput(_request.point, _request.settings, _request.antialiased, _request.mode)
                      : _owner._session.PrepareWandLayerSelectionInput(_request.point, _request.settings, _request.antialiased, _request.mode));
+#if defined(ENABLE_TESTS)
             if (_trace)
                 std::printf("WAND CAPTURE input=%d point=%.3f,%.3f generation=%llu\n",
                             _payload->input.has_value(),
                             _request.point.x,
                             _request.point.y,
                             static_cast<unsigned long long>(_owner._session.Generation()));
+#endif
             if (! _payload->input)
             {
                 _captureError = E_ABORT;
                 return false;
             }
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->captures.fetch_add(1);
+#endif
             if (_owner._jobs.Resume(ticket))
                 return true;
             _captureError = E_UNEXPECTED;
@@ -269,6 +294,7 @@ public:
         }
         if (outcome == HostOutcome::Succeeded && _payload && _payload->outline.HasStorage())
             (void)_owner.AdoptPreparedSelectionOutlineOwner(std::move(_payload->outline), _payload->retiredReferenceOutline);
+#if defined(ENABLE_TESTS)
         if (_trace)
             std::printf("WAND COMPLETE status=%u current=%d outcome=%u error=%08X capture_error=%08X\n",
                         static_cast<unsigned int>(result.status),
@@ -284,6 +310,7 @@ public:
             _outputGate->publishedOutputBytes += bytes;
             ++_outputGate->publishedOutputs;
         }
+#endif
         if (outcome == HostOutcome::Failed)
         {
             const auto message = _payload && _payload->failure == WandFailure::TooDetailed
@@ -329,10 +356,12 @@ private:
     const LayerSelectionSource _source;
     const HistoryRestoreAuthority _authority;
     const std::optional<PanelWandAuthority> _panelAuthority;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<WandLayerHostTestGate> _gate;
     const std::shared_ptr<WandLayerHostTestGate> _outputGate;
     const DWORD _ownerThread;
     const bool _trace;
+#endif
     std::unique_ptr<WandLayerHostPayload, RetireWandLayerHostPayload> _payload;
     JobTicket _ticket;
     std::int32_t _captureError = 0;
@@ -400,8 +429,10 @@ HRESULT Application::StartLayerSelection(const HostWandLayerNewInput& input, Lay
     HRESULT result;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_wandLayerHostTestGate)
             _wandLayerHostTestGate->reservationBytes = memory;
+#endif
         std::unique_ptr<Job> job = std::make_unique<WandLayerHostJob>(*this, _wandLayerHostStamp.value(), input, retirement, outline.value(), source);
         JobTicket ticket;
         result = static_cast<HRESULT>(_jobs.Submit(job,

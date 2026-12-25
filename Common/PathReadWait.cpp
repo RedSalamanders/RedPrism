@@ -71,7 +71,11 @@ std::int32_t PathReadWait::Initialize(JobScheduler& scheduler, OwnerWorkMultiple
     self.scheduler = &scheduler;
     self.routes    = &routes;
     self.observer  = observer;
+#if defined(ENABLE_TESTS)
     self.readCycle.store(observer.initialReadCycleForTest, std::memory_order_relaxed);
+#else
+    self.readCycle.store(0, std::memory_order_relaxed);
+#endif
     const auto fault      = [&](PathReadWaitFault point) noexcept -> std::int32_t { return observer.fault ? observer.fault(observer.context, point) : S_OK; };
     const auto eventFault = fault(PathReadWaitFault::EventCreation);
     if (FAILED(eventFault))
@@ -144,6 +148,7 @@ void* PathReadWait::EventForWorker() const noexcept
     _impl->CheckOwner();
     return _impl->event.get();
 }
+#if defined(ENABLE_TESTS)
 std::uint64_t PathReadWait::ReadCycleForTest() const noexcept
 {
     if (! _impl)
@@ -151,6 +156,7 @@ std::uint64_t PathReadWait::ReadCycleForTest() const noexcept
     _impl->CheckOwner();
     return _impl->readCycle.load(std::memory_order_relaxed);
 }
+#endif
 bool PathReadWait::HasPending() const noexcept
 {
     if (! _impl)

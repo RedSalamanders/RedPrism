@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 
+#if defined(ENABLE_TESTS)
 bool Application::EnableSelectionOutlineForTest(bool allowHidden) noexcept
 {
     if (_shutdownStarted || _jobs.InUiCallback() || _selectionOutlineInitialized || ! _rendererReady || ! _chrome || ! _gpuWorkInitialized || _overlaySelection)
@@ -23,6 +24,7 @@ bool Application::EnableSelectionOutlineForTest(bool allowHidden) noexcept
     ReleaseSurfacesWhileUnseen();
     return true;
 }
+#endif
 
 void Application::SyncPreparedSelectionOutlineOwner(const SelectionDisplayValue* shown) noexcept
 {

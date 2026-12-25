@@ -1,7 +1,9 @@
 #include "Application.h"
 
 #include "RecordedDocumentReadbackJob.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.CloneReadbackTestGate.h"
+#endif
 
 #include <algorithm>
 #include <limits>
@@ -11,11 +13,13 @@
 
 CloneReadbackState::~CloneReadbackState()
 {
+#if defined(ENABLE_TESTS)
     if (gate)
     {
         gate->retiredOffOwner.store(GetCurrentThreadId() != ownerThread);
         gate->retired.store(true, std::memory_order_release);
     }
+#endif
 }
 
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
@@ -45,9 +49,12 @@ public:
           _stamp(stamp),
           _opening(opening),
           _authority(authority),
-          _bytes(envelope.cpuBytes),
+          _bytes(envelope.cpuBytes)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._cloneReadbackTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     ~CloneReadbackJob() override
@@ -70,16 +77,22 @@ private:
             return E_ABORT;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate && _gate->throwCaptureFailure)
                 throw std::bad_alloc{};
+#endif
             _payload.reset(std::make_unique<CloneReadbackState>().release());
-            _payload->bytes       = (std::max)(_bytes, kDeferredReleaseThreshold);
-            _payload->opening     = _opening;
+            _payload->bytes   = (std::max)(_bytes, kDeferredReleaseThreshold);
+            _payload->opening = _opening;
+#if defined(ENABLE_TESTS)
             _payload->gate        = _gate;
             _payload->ownerThread = _ownerThread;
-            document              = _owner._session.Document().value();
+#endif
+            document = _owner._session.Document().value();
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->captures.fetch_add(1);
+#endif
             return S_OK;
         }
         catch (const std::bad_alloc&)
@@ -89,6 +102,7 @@ private:
     }
     HRESULT PrepareReadbackDevice(HRESULT reason) noexcept override
     {
+#if defined(ENABLE_TESTS)
         if (_gate)
         {
             _gate->preparations.fetch_add(1);
@@ -102,6 +116,9 @@ private:
                 return HRESULT_FROM_WIN32(GetLastError());
         }
         return result;
+#else
+        return _owner.PrepareUtilityDevice(reason);
+#endif
     }
     bool ProcessReadbackDetached() const noexcept override
     {
@@ -114,6 +131,7 @@ private:
         if (! image.HasStorage() || image.Format() != RasterFormat::Bgra8888 || image.Width() != _authority.canvasWidth ||
             image.Height() != _authority.canvasHeight)
             return {JobStatus::Failed, E_UNEXPECTED};
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->holdAfterCopy)
         {
             _gate->visits.fetch_add(1);
@@ -125,6 +143,7 @@ private:
                 return {JobStatus::Cancelled};
             return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
         }
+#endif
         return {};
     }
     void ReadbackCompleted(JobResult result, Raster image, std::uint64_t) noexcept override
@@ -156,8 +175,10 @@ private:
             {
                 TransferReadbackOwners(_payload->document, _payload->pixels, _payload->image, _payload->memory);
                 _owner._canvasCloneSample = std::move(_payload);
+#if defined(ENABLE_TESTS)
                 if (_gate && _gate->observeAdoption)
                     (void)PostThreadMessageW(_ownerThread, CloneReadbackTestGate::kMessage, 2, 0);
+#endif
             }
         }
         _owner._utilityTicket.reset();
@@ -171,8 +192,10 @@ private:
     const std::uint64_t _opening;
     const DocumentReadAuthority _authority;
     const std::uint64_t _bytes;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<CloneReadbackTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<CloneReadbackState, CloneReadbackState::Retire> _payload;
 };
 #pragma warning(pop)

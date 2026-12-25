@@ -406,7 +406,9 @@ std::uint64_t PreparedSelectionOutlineRaster::DeclaredOutputBytes() const noexce
     return _storage ? _storage->outputBytes : 0;
 }
 
+#if defined(ENABLE_TESTS)
 std::weak_ptr<const void> PreparedSelectionOutlineRaster::WeakStorageForTest() const noexcept
 {
     return _storage;
 }
+#endif

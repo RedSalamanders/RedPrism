@@ -94,6 +94,8 @@ enum class KernelSelection : std::uint8_t
 [[nodiscard]] KernelSelection ValidateKernelIsa(KernelIsa isa, KernelCapabilities capabilities) noexcept;
 // Called before workers start. A refused override leaves the previous table intact; no silent fallback.
 [[nodiscard]] KernelSelection InitializeKernels(KernelIsa requested = KernelIsa::Auto) noexcept;
+#if defined(ENABLE_TESTS)
 // Tests change tiers only while no kernels/jobs are in flight, and restore Auto before returning.
 [[nodiscard]] KernelSelection SetIsaForTest(KernelIsa requested) noexcept;
+#endif
 [[nodiscard]] const KernelTable& ActiveKernels() noexcept;

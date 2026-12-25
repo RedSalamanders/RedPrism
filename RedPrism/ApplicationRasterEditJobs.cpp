@@ -1,7 +1,9 @@
 #include "Application.h"
 
 #include "ChromeHost.h"
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.RasterEditTestGate.h"
+#endif
 #include "resource.h"
 
 #include <algorithm>
@@ -31,14 +33,17 @@ struct RasterEditPayload final : DeferredReleaseNode
     DocumentHistory::StateView historyState;
     std::optional<PreparedRasterEdit> publication;
     std::wstring name;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<RasterEditTestGate> gate;
-    DWORD ownerThread             = 0;
+    DWORD ownerThread = 0;
+#endif
     std::uint64_t retirementBytes = 0;
     RasterEditPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold; // allocation failure before worker accounting still defers the graph
         destroy = [](DeferredReleaseNode* node) noexcept { const std::unique_ptr<RasterEditPayload> owned(static_cast<RasterEditPayload*>(node)); };
     }
+#if defined(ENABLE_TESTS)
     ~RasterEditPayload()
     {
         if (gate)
@@ -47,6 +52,7 @@ struct RasterEditPayload final : DeferredReleaseNode
             gate->payloadRetired.store(true);
         }
     }
+#endif
 
     void AccountRetainedGraph()
     {
@@ -137,9 +143,12 @@ public:
           _target(target),
           _mask(mask),
           _pixelLimit(pixelLimit),
-          _retirementBytes(retirementBytes),
+          _retirementBytes(retirementBytes)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._rasterEditTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
 
@@ -150,6 +159,7 @@ public:
         if (! _payload)
             return {}; // reach owner capture only after the complete reservation has been acquired
         _payload->AccountRetainedGraph();
+#if defined(ENABLE_TESTS)
         if (_gate && ! _gate->afterPreparation)
         {
             const auto result = PassGate(context);
@@ -158,6 +168,7 @@ public:
         }
         if (_gate && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         // Recounting itself allocates bookkeeping on the worker. If it throws after preparation, keep the
         // aggregate eligible for deferral even when the opening source was tiny and the result grew large.
         _payload->bytes = (std::max)(_payload->bytes, kDeferredReleaseThreshold);
@@ -173,6 +184,7 @@ public:
             _payload->token->target =
                 TargetIdentity{layer->id, layer->asset ? layer->asset->image : Raster{}, layer->transform, layer->mask, layer->isGroup, layer->adjustment};
             _payload->workerTargetCapture = false;
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 const bool onOwner = GetCurrentThreadId() == _ownerThread;
@@ -181,6 +193,7 @@ public:
                 _gate->capturedImageNameUnits.store(layer->asset ? layer->asset->name.size() : 0);
                 _gate->capturedMaskNameUnits.store(layer->mask ? layer->mask->asset.name.size() : 0);
             }
+#endif
         }
         _payload->input.progressContext = &context;
         _payload->input.progress        = [](void* value, std::size_t completed, std::size_t total) noexcept
@@ -193,6 +206,7 @@ public:
         _payload->prepared             = RunRasterEdit(_payload->input, context.cancellation);
         if (_payload->prepared.status == RasterEditStatus::Ready && _payload->token)
         {
+#if defined(ENABLE_TESTS)
             const DocumentHistory::PrepareObserver observer{[](void* context, DocumentHistory::PrepareStage stage)
             {
                 auto* gate = static_cast<RasterEditTestGate*>(context);
@@ -203,6 +217,7 @@ public:
                 }
             },
                                                             _gate.get()};
+#endif
             _payload->publication = PrepareRasterEditPublication(_kind,
                                                                  _mask,
                                                                  _payload->source,
@@ -212,11 +227,16 @@ public:
                                                                  std::move(_payload->prepared),
                                                                  std::move(_payload->name),
                                                                  context.cancellation,
+#if defined(ENABLE_TESTS)
                                                                  _gate ? observer : DocumentHistory::PrepareObserver{});
+#else
+                                                                 DocumentHistory::PrepareObserver{});
+#endif
             if (! _payload->publication)
                 _payload->prepared.status = context.cancellation.IsCancelled() ? RasterEditStatus::Cancelled : RasterEditStatus::Invalid;
         }
         _payload->AccountRetainedGraph();
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->status)
             _payload->prepared.status = _gate->status.value();
         if (_gate && _gate->afterPreparation)
@@ -225,6 +245,7 @@ public:
             if (result.status != JobStatus::Finished)
                 return result;
         }
+#endif
         return context.cancellation.IsCancelled() || _payload->prepared.status == RasterEditStatus::Cancelled ? JobResult{JobStatus::Cancelled} : JobResult{};
     }
 
@@ -234,12 +255,14 @@ public:
             return false;
         try
         {
+#if defined(ENABLE_TESTS)
             if (_gate)
             {
                 _gate->captureReservationHeld = _owner._jobs.ReservedMemoryBytes() == _gate->reservationBytes && _gate->reservationBytes != 0;
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             const auto* layer = _owner._session.ActiveLayer();
             if (! layer || layer->id != _target || _owner._session.IsMaskSelected() != _mask)
             {
@@ -247,14 +270,18 @@ public:
                 return false;
             }
             _payload.reset(std::make_unique<RasterEditPayload>().release());
-            _payload->retirementBytes     = _retirementBytes;
-            _payload->bytes               = (std::max)(_retirementBytes, kDeferredReleaseThreshold);
-            _payload->gate                = _gate;
-            _payload->ownerThread         = _ownerThread;
+            _payload->retirementBytes = _retirementBytes;
+            _payload->bytes           = (std::max)(_retirementBytes, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
+            _payload->gate        = _gate;
+            _payload->ownerThread = _ownerThread;
+#endif
             auto& input                   = _payload->input;
             _payload->workerTargetCapture = true;
+#if defined(ENABLE_TESTS)
             if (_gate)
                 _gate->rootOnlyCapturedOnOwner = GetCurrentThreadId() == _ownerThread;
+#endif
             input.selection    = _owner._session.Selection();
             input.canvasWidth  = _owner._session.Document()->width;
             input.canvasHeight = _owner._session.Document()->height;
@@ -352,6 +379,7 @@ private:
                _owner._activeHostRequest->ordinal == _stamp.ordinal && _owner._activeHostRequest->documentSerial == _stamp.documentSerial &&
                _owner._session.DocumentSerial() == _stamp.documentSerial && _owner._session.Generation() == _generation;
     }
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         _gate->visits.fetch_add(1);
@@ -363,6 +391,7 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     Application& _owner; // owner callbacks only; Run reads the detached payload and immutable gate
     const HistoryWorkStamp _stamp;
     const std::uint64_t _generation;
@@ -372,8 +401,10 @@ private:
     const bool _mask;
     const std::int64_t _pixelLimit;
     const std::uint64_t _retirementBytes;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<RasterEditTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<RasterEditPayload, RetireRasterEditPayload> _payload;
     HRESULT _captureError = S_OK;
 };
@@ -427,8 +458,10 @@ HRESULT Application::StartRasterEdit(RasterEditKind kind, FillSource fill) noexc
     HRESULT result = E_OUTOFMEMORY;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_rasterEditTestGate && _rasterEditTestGate->throwAdmissionFailure)
             throw std::bad_alloc{};
+#endif
         std::unique_ptr<Job> job = std::make_unique<RasterEditJob>(
             *this, *_rasterEditStamp, _session.Generation(), kind, fill, layer->id, _session.IsMaskSelected(), pixelLimit, retirement);
         JobTicket ticket;
@@ -436,8 +469,10 @@ HRESULT Application::StartRasterEdit(RasterEditKind kind, FillSource fill) noexc
         if (SUCCEEDED(result))
         {
             _rasterEditTicket = ticket;
+#if defined(ENABLE_TESTS)
             if (_rasterEditTestGate)
                 _rasterEditTestGate->reservationBytes = wholeMemory;
+#endif
         }
     }
     catch (const std::bad_alloc&)

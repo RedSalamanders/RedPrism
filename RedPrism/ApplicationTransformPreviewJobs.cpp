@@ -1,6 +1,8 @@
 #include "Application.h"
 
+#if defined(ENABLE_TESTS)
 #include "Runtime.Tests.TransformPreviewTestGate.h"
+#endif
 #include "TransformPreviewWork.h"
 #include "resource.h"
 
@@ -17,19 +19,22 @@ namespace
 // Existing identity/RAII/reference traits intentionally delete these implicit operations.
 // Preserve aggregate and overload behavior. Owner: repository maintainers; review: 2027-01-31.
 #pragma warning(push)
-#pragma warning(disable : 4625 4626)
+#pragma warning(disable : 4625 4626 5027)
 struct TransformPreviewPayload final : DeferredReleaseNode
 {
     std::optional<TransformPreviewInput> input;
     std::optional<TransformPreviewResult> prepared;
+#if defined(ENABLE_TESTS)
     std::shared_ptr<TransformPreviewTestGate> gate;
     DWORD ownerThread = 0;
+#endif
     TransformPreviewPayload() noexcept
     {
         bytes   = kDeferredReleaseThreshold;
         destroy = [](DeferredReleaseNode* value) noexcept
         { const std::unique_ptr<TransformPreviewPayload> owned(static_cast<TransformPreviewPayload*>(value)); };
     }
+#if defined(ENABLE_TESTS)
     ~TransformPreviewPayload()
     {
         if (gate)
@@ -38,6 +43,7 @@ struct TransformPreviewPayload final : DeferredReleaseNode
             gate->retired.store(true);
         }
     }
+#endif
 };
 #pragma warning(pop)
 
@@ -67,9 +73,12 @@ public:
           _request(request),
           _stamp(stamp),
           _authority(owner._session.CaptureImageImportAuthority()),
-          _retirement(retirement),
+          _retirement(retirement)
+#if defined(ENABLE_TESTS)
+          ,
           _gate(owner._transformPreviewTestGate),
           _ownerThread(GetCurrentThreadId())
+#endif
     {
     }
     JobResult Run(JobContext& context) override
@@ -78,6 +87,7 @@ public:
             return {JobStatus::Cancelled};
         if (! _payload)
             return {}; // The selected preview's complete reservation precedes capture and all graph allocations.
+#if defined(ENABLE_TESTS)
         if (_gate && ! _gate->afterPreparation)
         {
             const auto result = PassGate(context);
@@ -86,15 +96,18 @@ public:
         }
         if (_gate && _gate->throwAllocationFailure)
             throw std::bad_alloc{};
+#endif
         _payload->prepared.emplace(
             DocumentSession::PrepareTransformPreviewPublication(std::move(_payload->input.value()), context.executor, context.cancellation, {}));
         _payload->input.reset();
+#if defined(ENABLE_TESTS)
         if (_gate && _gate->afterPreparation)
         {
             const auto result = PassGate(context);
             if (result.status != JobStatus::Finished)
                 return result;
         }
+#endif
         return context.cancellation.IsCancelled() || _payload->prepared->status == DistortWorkStatus::Cancelled ? JobResult{JobStatus::Cancelled} : JobResult{};
     }
     bool DeferCompletion(JobResult result, JobTicket ticket) noexcept override
@@ -104,7 +117,8 @@ public:
         try
         {
             _payload.reset(std::make_unique<TransformPreviewPayload>().release());
-            _payload->bytes       = (std::max)(_retirement, kDeferredReleaseThreshold);
+            _payload->bytes = (std::max)(_retirement, kDeferredReleaseThreshold);
+#if defined(ENABLE_TESTS)
             _payload->gate        = _gate;
             _payload->ownerThread = _ownerThread;
             if (_gate)
@@ -113,6 +127,7 @@ public:
                 if (_gate->throwCaptureFailure)
                     throw std::bad_alloc{};
             }
+#endif
             auto input = _owner._session.PrepareTransformPreviewInput();
             if (! input)
             {
@@ -163,6 +178,7 @@ public:
     }
 
 private:
+#if defined(ENABLE_TESTS)
     JobResult PassGate(JobContext& context) noexcept
     {
         _gate->visits.fetch_add(1);
@@ -174,6 +190,7 @@ private:
             return {JobStatus::Cancelled};
         return waited == WAIT_OBJECT_0 ? _gate->result : JobResult{JobStatus::Failed, HRESULT_FROM_WIN32(ERROR_TIMEOUT)};
     }
+#endif
     bool Current() const noexcept
     {
         const auto& pending = _owner._session.PendingTransformEdit();
@@ -186,8 +203,10 @@ private:
     const PreviewStamp _stamp;
     const ImageImportAuthority _authority;
     const std::uint64_t _retirement;
+#if defined(ENABLE_TESTS)
     const std::shared_ptr<TransformPreviewTestGate> _gate;
     const DWORD _ownerThread;
+#endif
     std::unique_ptr<TransformPreviewPayload, RetireTransformPreviewPayload> _payload;
     HRESULT _captureError = S_OK;
 };
@@ -269,16 +288,20 @@ HRESULT Application::SubmitTransformPreview(TransformPreviewRequest request, Pre
     const auto whole = prepared + metadata;
     try
     {
+#if defined(ENABLE_TESTS)
         if (_transformPreviewTestGate && _transformPreviewTestGate->throwAdmissionFailure)
             throw std::bad_alloc{};
+#endif
         std::unique_ptr<Job> job = std::make_unique<TransformPreviewJob>(*this, request, stamp, held + whole * 2);
         JobTicket ticket;
         const auto result = static_cast<HRESULT>(_jobs.Submit(job, {JobClass::InteractivePreview, _session.DocumentSerial(), whole}, ticket));
         if (SUCCEEDED(result))
         {
             _transformPreviewTicket = ticket;
+#if defined(ENABLE_TESTS)
             if (_transformPreviewTestGate)
                 _transformPreviewTestGate->reservationBytes = whole;
+#endif
         }
         return result;
     }
