@@ -596,13 +596,33 @@ int Application::RunProductHardeningSelfTest() noexcept
         SelfTestFailure(L"Restoring the settings file did not apply live.\n");
         return 5;
     }
+    // Every palette carries the motion it is given, and follows Windows' animation setting when it is given none.
+    const bool systemReducedMotion = RedPrism::SystemReducedMotion();
+    for (const bool reduced : {false, true})
+    {
+        if (RedPrism::MakeRedPrismThemePalette(true, reduced).reducedMotion != reduced ||
+            RedPrism::MakeRedPrismThemePalette(false, reduced).reducedMotion != reduced ||
+            RedPrism::MakeHighContrastThemePalette(reduced).reducedMotion != reduced)
+        {
+            SelfTestFailure(L"A chrome palette ignored the motion it was given.\n");
+            return 5;
+        }
+    }
+    if (RedPrism::MakeRedPrismThemePalette(true).reducedMotion != systemReducedMotion ||
+        RedPrism::MakeRedPrismThemePalette(false).reducedMotion != systemReducedMotion ||
+        RedPrism::MakeHighContrastThemePalette().reducedMotion != systemReducedMotion)
+    {
+        SelfTestFailure(L"A chrome palette did not follow Windows' animation setting.\n");
+        return 5;
+    }
     // Deliver the normal settings message to the live window without changing the machine's settings.
-    _chrome->SetTheme(RedPrism::MakeHighContrastThemePalette());
+    _chrome->SetTheme(RedPrism::MakeHighContrastThemePalette(! systemReducedMotion));
     const bool highContrastApplied = _chrome->ThemeIsHighContrast();
+    const bool motionApplied       = _chrome->ThemeReducesMotion() != systemReducedMotion;
     const uint64_t refreshes       = _chrome->UserSettingsRefreshCountForTest();
     (void)SendMessageW(_window.get(), WM_SETTINGCHANGE, 0, 0);
-    if (! highContrastApplied || _chrome->ThemeIsHighContrast() != RedPrism::SystemHighContrast() ||
-        _chrome->UserSettingsRefreshCountForTest() != refreshes + 1u)
+    if (! highContrastApplied || ! motionApplied || _chrome->ThemeIsHighContrast() != RedPrism::SystemHighContrast() ||
+        _chrome->ThemeReducesMotion() != systemReducedMotion || _chrome->UserSettingsRefreshCountForTest() != refreshes + 1u)
     {
         SelfTestFailure(L"WM_SETTINGCHANGE did not refresh the live chrome settings and apply the system theme.\n");
         return 5;

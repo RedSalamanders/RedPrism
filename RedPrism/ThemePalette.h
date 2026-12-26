@@ -6,9 +6,16 @@
 
 namespace RedPrism
 {
+// Whether Windows asks for no animation (Settings > Accessibility > Visual effects > Animation effects).
+[[nodiscard]] inline bool SystemReducedMotion() noexcept
+{
+    BOOL animation = TRUE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animation, 0) && animation == FALSE;
+}
+
 // The product chrome palette (Specs/UI/UI_ApplicationChrome.md, Theme). Dark matches the C1 clear color; light is
-// DxUi's default light palette.
-[[nodiscard]] inline DxUi::ThemePalette MakeRedPrismThemePalette(bool dark = true) noexcept
+// DxUi's default light palette. Motion follows Windows; a test names its own.
+[[nodiscard]] inline DxUi::ThemePalette MakeRedPrismThemePalette(bool dark = true, bool reducedMotion = SystemReducedMotion()) noexcept
 {
     DxUi::ThemePalette palette = DxUi::MakeDefaultThemePalette(dark);
     if (dark)
@@ -16,7 +23,7 @@ namespace RedPrism
         palette.windowBackground  = D2D1::ColorF(0.118f, 0.118f, 0.133f, 1.0f);
         palette.surfaceBackground = D2D1::ColorF(0.16f, 0.16f, 0.18f, 1.0f);
     }
-    palette.reducedMotion = false;
+    palette.reducedMotion = reducedMotion;
     DxUi::RefreshAccentVariants(palette, dark);
     return palette;
 }
@@ -28,8 +35,8 @@ namespace RedPrism
 }
 
 // Windows high contrast: every role takes the active high-contrast theme's system color, so the chrome reads with
-// the contrast the user chose (accents become the highlight, borders and text the window text).
-[[nodiscard]] inline DxUi::ThemePalette MakeHighContrastThemePalette() noexcept
+// the contrast the user chose (accents become the highlight, borders and text the window text). Motion as above.
+[[nodiscard]] inline DxUi::ThemePalette MakeHighContrastThemePalette(bool reducedMotion = SystemReducedMotion()) noexcept
 {
     const D2D1_COLOR_F window        = SystemColorF(COLOR_WINDOW);
     const D2D1_COLOR_F text          = SystemColorF(COLOR_WINDOWTEXT);
@@ -42,7 +49,7 @@ namespace RedPrism
     const bool dark                  = 0.2126f * window.r + 0.7152f * window.g + 0.0722f * window.b < 0.5f;
     DxUi::ThemePalette palette       = DxUi::MakeDefaultThemePalette(dark);
     palette.highContrast             = true;
-    palette.reducedMotion            = false;
+    palette.reducedMotion            = reducedMotion;
     palette.accent                   = highlight;
     DxUi::RefreshAccentVariants(palette, dark);
     palette.windowBackground      = window;

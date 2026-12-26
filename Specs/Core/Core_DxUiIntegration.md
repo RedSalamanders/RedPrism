@@ -156,8 +156,8 @@ A deadline advances only when due and presents only if the view also needs prepa
 Idle waiting combines the next chrome deadline with the selection outline step and keeps the normal message, job and
 observation wakes. Hidden, minimized, cloaked and suspended presentations pause the embedded view and use event wakes.
 `WM_SETTINGCHANGE` refreshes the live view's cached user settings, including hover and caret timing, and reapplies the
-application palette. Device replacement retires the old accessibility site and press, then republishes a new site on
-the next prepared frame.
+application palette, whose `reducedMotion` follows Windows' animation setting. Device replacement retires the old
+accessibility site and press, then republishes a new site on the next prepared frame.
 
 Direct2D objects the host keeps for its own drawing live only while the chrome is attached to the device they were
 made on. The rail's Lucide SVG documents (`LucideToolButton`, `DrawLucideSvg`) are the one process-wide cache:
