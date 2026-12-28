@@ -234,8 +234,11 @@ int Application::RunJobActivitySelfTest() noexcept
             return 5;
         }
     }
-    // The existing status control asks for continuous frames only while indeterminate and visible.
+    // The existing status control asks for continuous frames only while indeterminate and visible, and only with motion on:
+    // the test names the motion, whatever Windows' animation setting is on this machine.
     using AnimationKind = DxUi::EmbeddedAnimationRequest::Kind;
+    const bool dark     = _chrome->ThemeIsDark();
+    _chrome->SetTheme(RedPrism::MakeRedPrismThemePalette(dark, false));
     _chrome->DispatchPointer({.action = DxUi::PointerAction::Leave});
     _chrome->SetJobProgress(true, std::nullopt);
     if (! _chrome->JobProgressIndeterminate() || _chrome->GetAnimationRequest().kind != AnimationKind::Continuous)
@@ -256,6 +259,16 @@ int Application::RunJobActivitySelfTest() noexcept
         SelfTestFailure(L"Indeterminate scheduling did not suspend at zero extent and resume after preparation.\n");
         return 5;
     }
+    // With Windows' animations off the same indicator stays visible at rest and asks for no frame.
+    _chrome->SetTheme(RedPrism::MakeRedPrismThemePalette(dark, true));
+    if (FAILED(_chrome->Prepare(_renderer.Width(), _renderer.Height(), ChromeDpi())) || ! _chrome->JobProgressVisible() ||
+        ! _chrome->JobProgressIndeterminate() || _chrome->AdvanceAnimation(GetTickCount64()).kind != AnimationKind::None ||
+        _chrome->GetAnimationRequest().kind != AnimationKind::None)
+    {
+        SelfTestFailure(L"The indeterminate indicator asked for frames with animations off.\n");
+        return 5;
+    }
+    RefreshTheme();
     // The pinned chrome cancels ordinary button presses on a sibling visibility change. Busy transitions must
     // defer that one write until release, while preserving progress and the click through intervening frames.
     for (const bool show : {true, false})

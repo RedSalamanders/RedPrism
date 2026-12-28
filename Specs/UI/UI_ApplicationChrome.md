@@ -620,9 +620,10 @@ Hidden progress updates do not invalidate chrome. During a held chrome press, a 
 release (or pointer leave), preserving the click across frames with the pinned library's interaction revision rules.
 Only the newest requested visibility/progress survives that brief deferral.
 The existing `EmbeddedHost` animation path advances the indeterminate bar only while the visible control requests
-animation; ChromeHost adds no timer. `Application` controls delayed visibility and waits 250 ms before showing the
-indicator for a busy operation, then hides it when the operation ends. This chrome contract does not assert that image
-operations are asynchronous or that any particular operation reports progress.
+animation, which it never does with Windows' animations off ([Theme](#theme)); ChromeHost adds no timer. `Application`
+controls delayed visibility and waits 250 ms before showing the indicator for a busy operation, then hides it when the
+operation ends. This chrome contract does not assert that image operations are asynchronous or that any particular
+operation reports progress.
 
 `IDS_STATUS_BUSY` formats the busy label as `{0}…`. `IDS_STATUS_QUEUED_STALE` is the message for a queued action
 cancelled because its document changed before execution; the owning application flow decides when to present it.
@@ -832,6 +833,12 @@ Windows high contrast overrides both: `MakeHighContrastThemePalette` maps every 
 theme's system colors (`highContrast` set, accent = highlight, borders and text = window text) and the renderer's
 clear color becomes the system window color. `Application::RefreshTheme` reapplies on `WM_SETTINGCHANGE`,
 `WM_THEMECHANGED` and `WM_SYSCOLORCHANGE` and on a live settings change; native menus take the same palette.
+
+Every palette, high contrast included, follows Windows' animation setting (`SystemReducedMotion`, Settings >
+Accessibility > Visual effects > Animation effects). With animations off, `reducedMotion` is set: DxUi draws each
+change of the chrome at its end, a caret is steady and an indeterminate progress bar rests. A change of the setting
+applies at once, through the same `WM_SETTINGCHANGE`. RedPrism has no setting of its own for it, and the selection
+outline RedPrism draws itself (the marching ants) does not follow it.
 
 ## Accessibility
 

@@ -675,6 +675,12 @@ public:
     {
         return _palette.highContrast;
     }
+#if defined(ENABLE_TESTS)
+    [[nodiscard]] bool ThemeReducesMotion() const noexcept
+    {
+        return _palette.reducedMotion;
+    }
+#endif
     // UI Automation (ChromeHostAccessibility.cpp): the window's root with the DxUi tree beneath it. DxUi serves the
     // tree from a snapshot it republishes when told (EmbeddedHost::UpdateAccessibility walks every control). After a
     // preparation that changed the chrome, Prepare republishes while a client listens (UiaClientsAreListening), when
