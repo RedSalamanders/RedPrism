@@ -37,7 +37,7 @@ While `Application::_drag` in [Application.h](../../../RedPrism/Application.h) (
 3. **Pattern C — `ExclusiveSessionLease<T>` for worker-loaned sessions**:
    - Prevents `nullptr` from ambiguously meaning both *"no active session"* and *"session checked out to a background worker"* across `DocumentSession` brush, warp, lasso, and adjustment/filter worker lifecycles, preserving deterministic cancellation (`cancelPending`) across worker slices.
 4. **Pattern D — Discriminated PowerShell verdicts, `Global\` mutexes & retryable evidence locks**:
-   - Aligns [ScopedTesting.psm1](../../../Build/ScopedTesting.psm1) and [TestRunEvidence.psm1](../../../Build/TestRunEvidence.psm1) with cross-session `Global\` mutex names and bounded `ERROR_SHARING_VIOLATION` retry on `Native::Lock`.
+   - [ScopedTesting.psm1](../../../Build/ScopedTesting.psm1) and [TestRunEvidence.psm1](../../../Build/TestRunEvidence.psm1) forward to the pinned engine. [Shared I62 S4](https://github.com/RedSalamanders/.github/pull/152) owns the Windows profile mutex and [S5](https://github.com/RedSalamanders/.github/pull/148) owns the evidence-publication retry.
 
 ### Hard invariants (zero breaking changes)
 
@@ -147,7 +147,7 @@ class ExclusiveSessionLease final
 
 1. **Slice S0 — Drift check & PowerShell lock/lease hardening (`4.15`)**:
    - Run Section 1 drift checks.
-   - Add bounded `ERROR_SHARING_VIOLATION` retry to `Native::Lock` in [TestRunEvidence.psm1](../../../Build/TestRunEvidence.psm1) and `Global\` session prefixing in [ScopedTesting.psm1](../../../Build/ScopedTesting.psm1), with regression coverage in `Tests/BuildProcessTests/Invoke-ToolingTests.ps1`.
+   - Stage local DxUi and vcpkg source restores and atomically publish restore metadata. The shared engine changes are taken through a separately qualified pin update.
 2. **Slice S1 — `Common` session leases, `BrushStroke`/`WarpStroke` phases & `JobScheduler` lease kinds (`4.13`, `4.14`)**:
    - Introduce `ExclusiveSessionLease<T>`, `BrushStroke` `StrokePersona`/`OwnershipPhase`, `WarpStroke::TileState`, `TransformEdit` target `std::variant`, `DocumentHistory::PublicationStatus`, and `SharedRetainedMemoryLease::LeaseKind`, backed by independent state-machine numeric goldens under `Tests/`.
 3. **Slice S2 — GPU queue, command stream, display controllers & `CanvasRenderer` surface sets (`4.9`–`4.12`)**:

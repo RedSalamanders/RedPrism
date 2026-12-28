@@ -83,6 +83,11 @@ read none of them, they hold most of the library's files (about 180 of 1,650 are
 before API revision 3 kept tracked paths of up to 164 characters in them (176 on DxUi `main` between its #22 and the
 150-character budget). Git gets `core.longpaths=true` for the clone and the checkout, and the
 clone keeps it in its own configuration, which the clean-tree check of the pin validation needs as much as the checkout does.
+A fresh restore stages and verifies the clean checkout in a sibling directory before renaming it into
+place. Failed attempts discard their own stage. The pin validator checks an existing or concurrently
+published destination before the build uses it. Restore stages and atomically replaces each platform's
+props and identity file, with bounded retries for transient sharing violations. The compatibility
+vcpkg bootstrap likewise stages and verifies a fresh tool checkout before publication.
 A clone from the public repository is blobless, so only the files the checkout names are downloaded (about 2 MB instead of
 35 MB at the previous pin). A root deep enough that a kept file's Win32 path passes 259 characters therefore restores, which a
 plain restore did not: from a 121-character root it left 39 files of the previous pin uncreated and the checkout dirty, and the
