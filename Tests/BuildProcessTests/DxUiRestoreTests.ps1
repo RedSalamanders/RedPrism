@@ -172,17 +172,37 @@ try {
     Assert-True (($patterns -join '|') -ceq '/*|!/Measurements/|!/docs/gallery/|!/Specs/') "The sparse patterns drifted: $($patterns -join ' ')"
     Write-Host 'PASS dxui-restore.sparse-patterns'
 
-    # A commit the clone does not have fails with the checkout message, not silently, and says what to do with the directory the
-    # failed restore left behind (a later restore keeps an existing one as it is).
+    # A missing commit discards only the failed stage and leaves the destination available for retry.
+    $retryDestination = Join-Path $fixture 'missing/source'
+    $neighbor = Join-Path (Split-Path -Parent $retryDestination) '~another-stage'
+    [void][IO.Directory]::CreateDirectory($neighbor)
     $rejected = $false
     try {
         # Git's own "fatal:" line for the missing commit is the expected output of this case, not a failure of the test.
-        [void](Restore-RedPrismDxUiSource -Repository 'https://github.com/RedSalamanders/DxUi' -Commit ('0' * 40) -Destination (Join-Path $fixture 'missing/source') -CloneFrom $origin)
+        [void](Restore-RedPrismDxUiSource -Repository 'https://github.com/RedSalamanders/DxUi' -Commit ('0' * 40) -Destination $retryDestination -CloneFrom $origin)
     } catch {
-        $rejected = $_.Exception.Message -like '*pin could not be checked out*' -and $_.Exception.Message -like "*delete that directory*"
+        $rejected = $_.Exception.Message -like '*pin could not be checked out*'
     }
-    Assert-True $rejected 'A commit that is not in the clone was not rejected with the checkout message and the instruction to delete the directory left behind.'
+    Assert-True $rejected 'A missing commit did not report the checkout failure.'
+    Assert-True (-not (Test-Path -LiteralPath $retryDestination)) 'The failed checkout reached its destination.'
+    $siblings = @(Get-ChildItem -LiteralPath (Split-Path -Parent $retryDestination) -Force)
+    Assert-True ($siblings.Count -eq 1 -and $siblings[0].FullName -ceq $neighbor) 'Failure cleanup left its stage or removed another operation''s directory.'
+    [void](Restore-RedPrismDxUiSource -Repository 'https://github.com/RedSalamanders/DxUi' -Commit $commit -Destination $retryDestination -CloneFrom $origin)
+    Assert-RestoredCleanly $retryDestination $commit 'retry fixture' @('capabilities.json') @('Specs', 'Measurements', 'docs/gallery')
     Write-Host 'PASS dxui-restore.unknown-commit-rejected'
+
+    $receipt = Join-Path $fixture 'DxUi.identity.x64.json'
+    Write-RedPrismDxUiRestoreText $receipt '{"epoch":1}'
+    $reader = [IO.File]::Open($receipt, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $blocked = $false
+        try { Write-RedPrismDxUiRestoreText $receipt '{"epoch":2}' } catch [IO.IOException] { $blocked = $true }
+        Assert-True $blocked 'A locked restore identity must fail after its bounded publication retry.'
+        Assert-True ([IO.File]::ReadAllText($receipt) -ceq '{"epoch":1}') 'Failed publication altered the old identity.'
+    } finally { $reader.Dispose() }
+    Write-RedPrismDxUiRestoreText $receipt '{"epoch":2}'
+    Assert-True ([IO.File]::ReadAllText($receipt) -ceq '{"epoch":2}') 'Retry did not publish the new identity.'
+    Write-Host 'PASS dxui-restore.atomic-identity'
 
     if ($RealPin) {
         $pinPath = Join-Path $repo 'Dependencies/DxUi.lock.json'

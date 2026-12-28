@@ -1,0 +1,1 @@
+- Stage new pinned DxUi and vcpkg checkouts and atomically publish the platform props and identity files, so a failed restore can retry without clearing the destination.

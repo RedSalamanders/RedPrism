@@ -19,12 +19,24 @@ function Get-RedPrismDxUiSparsePatterns {
     return @($script:RedPrismDxUiSparsePatterns)
 }
 
+function Assert-RedPrismDxUiRestorePath([string] $Path) {
+    $build = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $PSScriptRoot) '.build'))
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    if (-not $fullPath.StartsWith($build + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'DxUi restore paths must be inside the repository .build directory.'
+    }
+    for ($cursor = $fullPath; $cursor; $cursor = [IO.Path]::GetDirectoryName($cursor)) {
+        try { $attributes = [IO.File]::GetAttributes($cursor) }
+        catch [IO.FileNotFoundException] { $attributes = 0 }
+        catch [IO.DirectoryNotFoundException] { $attributes = 0 }
+        if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse path refused: $cursor" }
+    }
+    return $fullPath
+}
+
 function Restore-RedPrismDxUiSource {
-    <# Clones Repository (or CloneFrom, a local checkout that already has Commit, else Repository itself) into Destination and
-       checks out Commit detached, sparse and with Git long paths, then records the canonical origin. Does nothing when
-       Destination exists: Tools/validate_consumer.ps1 decides whether what is there is the pin and clean. Never touches CloneFrom.
-       A restore that fails part way leaves the directory it made, and the next run finds it and keeps it: the failures below
-       therefore say to delete it before retrying, and so does restore-dxui.ps1 when the pin validation rejects what is there.
+    <# Stages a clean detached sparse checkout beside Destination and publishes it by rename.
+       An existing Destination stays available for validate_consumer.ps1 to verify. CloneFrom is read-only.
 
        core.longpaths is given to clone as its own option, so it is stored in the new repository's configuration: the status the
        pin validation runs later needs it as much as the checkout does. A clone from a network URL is blobless, so only the
@@ -37,33 +49,74 @@ function Restore-RedPrismDxUiSource {
         [string] $CloneFrom = ''
     )
     $ErrorActionPreference = 'Stop'
-    if (Test-Path -LiteralPath $Destination) {
-        return $Destination
-    }
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Destination) | Out-Null
-    $retry = " If '$Destination' was left behind, delete that directory before trying again: a later restore keeps an existing one as it is."
+    $target = Assert-RedPrismDxUiRestorePath ($PSCmdlet.GetUnresolvedProviderPathFromPSPath($Destination))
+    if (Test-Path -LiteralPath $target) { return $Destination }
+    $parent = Split-Path -Parent $target
+    [void][IO.Directory]::CreateDirectory($parent)
+    $stage = Assert-RedPrismDxUiRestorePath (Join-Path $parent ('~' + [guid]::NewGuid().ToString('N').Substring(0, 12)))
+    [void](New-Item -ItemType Directory -Path $stage)
     $cloneSource = if ($CloneFrom) { $CloneFrom } else { "$Repository.git" }
     $cloneArguments = @('clone', '-c', 'core.longpaths=true', '--no-checkout', '--no-hardlinks')
     if (-not (Test-Path -LiteralPath $cloneSource -PathType Container)) {
         $cloneArguments += '--filter=blob:none'
     }
-    & git @cloneArguments $cloneSource $Destination
-    if ($LASTEXITCODE -ne 0) {
-        throw ('DxUi source restore failed. Check Git/network access to the public repository and retry; no custom access token is required.' + $retry)
-    }
-    & git -C $Destination sparse-checkout set --no-cone @($script:RedPrismDxUiSparsePatterns)
-    if ($LASTEXITCODE -ne 0) {
-        throw ('The DxUi sparse checkout could not be configured.' + $retry)
-    }
-    & git -C $Destination -c core.longpaths=true checkout --detach $Commit
-    if ($LASTEXITCODE -ne 0) {
-        throw ('The exact DxUi source pin could not be checked out.' + $retry)
-    }
-    & git -C $Destination remote set-url origin "$Repository.git"
-    if ($LASTEXITCODE -ne 0) {
-        throw ('Could not record the canonical DxUi origin.' + $retry)
+    try {
+        & git -c core.longpaths=true @cloneArguments $cloneSource $stage
+        if ($LASTEXITCODE -ne 0) { throw 'DxUi source restore failed. Check Git and network access to the public repository and retry.' }
+        & git -C $stage sparse-checkout set --no-cone @($script:RedPrismDxUiSparsePatterns)
+        if ($LASTEXITCODE -ne 0) { throw 'The DxUi sparse checkout could not be configured.' }
+        & git -C $stage -c core.longpaths=true checkout --detach $Commit
+        if ($LASTEXITCODE -ne 0) { throw 'The exact DxUi source pin could not be checked out.' }
+        & git -C $stage remote set-url origin "$Repository.git"
+        if ($LASTEXITCODE -ne 0) { throw 'Could not record the canonical DxUi origin.' }
+        $head = & git -C $stage rev-parse HEAD
+        if ($LASTEXITCODE -ne 0 -or $head -cne $Commit) { throw 'The staged DxUi checkout has a different commit.' }
+        $dirty = & git -C $stage status --porcelain --untracked-files=normal
+        if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'The staged DxUi checkout is incomplete or dirty.' }
+
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                [IO.Directory]::Move((Assert-RedPrismDxUiRestorePath $stage), (Assert-RedPrismDxUiRestorePath $target))
+                $stage = $null
+                break
+            } catch [IO.IOException] {
+                # The caller validates a checkout published by another restore.
+                if (Test-Path -LiteralPath $target -PathType Container) { break }
+                if ($attempt -ge 10 -or ($_.Exception.GetBaseException().HResult -band 0xffff) -notin @(32, 33)) { throw }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+    } finally {
+        if ($stage -and (Test-Path -LiteralPath $stage)) {
+            try { Remove-Item -LiteralPath (Assert-RedPrismDxUiRestorePath $stage) -Recurse -Force -ErrorAction Stop }
+            catch { Write-Warning "Could not remove the owned DxUi stage '$stage'. $($_.Exception.Message)" }
+        }
     }
     return $Destination
 }
 
-Export-ModuleMember -Function Get-RedPrismDxUiSparsePatterns, Restore-RedPrismDxUiSource
+function Write-RedPrismDxUiRestoreText([string] $Path, [string] $Text) {
+    $target = Assert-RedPrismDxUiRestorePath $Path
+    if ([IO.File]::Exists($target) -and [IO.File]::ReadAllText($target) -ceq $Text) { return }
+    $stage = Join-Path (Split-Path -Parent $target) ([IO.Path]::GetRandomFileName())
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes($Text)
+    $stream = [IO.File]::Open($stage, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try {
+        try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) }
+        finally { $stream.Dispose() }
+        for ($attempt = 1; ; $attempt++) {
+            $target = Assert-RedPrismDxUiRestorePath $target
+            try {
+                if ([IO.File]::Exists($target)) { [IO.File]::Replace($stage, $target, [NullString]::Value) }
+                else { [IO.File]::Move($stage, $target) }
+                $stage = $null
+                break
+            } catch [IO.IOException] {
+                if ($attempt -ge 10 -or ($_.Exception.GetBaseException().HResult -band 0xffff) -notin @(2, 32, 33, 80, 183)) { throw }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+    } finally { if ($stage) { [IO.File]::Delete((Assert-RedPrismDxUiRestorePath $stage)) } }
+}
+
+Export-ModuleMember -Function Get-RedPrismDxUiSparsePatterns, Restore-RedPrismDxUiSource, Write-RedPrismDxUiRestoreText

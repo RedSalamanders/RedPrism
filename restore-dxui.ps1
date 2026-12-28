@@ -32,23 +32,23 @@ if ($pin.repository -ne 'https://github.com/RedSalamanders/DxUi' -or $pin.commit
 
 $dependencyRoot = Join-Path $PSScriptRoot '.build/dependencies/DxUi'
 $source = Get-DxUiSourcePath -DependencyRoot $dependencyRoot -Commit $pin.commit
+Import-Module (Join-Path $PSScriptRoot 'Build/DxUiRestore.psm1') -Force
+$cloneFrom = ''
 if (-not (Test-Path -LiteralPath $source)) {
     $sibling = Join-Path (Split-Path -Parent $PSScriptRoot) 'DxUi'
-    $cloneFrom = ''
     if (Test-Path -LiteralPath (Join-Path $sibling '.git')) {
         & git -C $sibling cat-file -e "$($pin.commit)^{commit}" 2>$null
         if ($LASTEXITCODE -eq 0) {
             $cloneFrom = $sibling
         }
     }
-    Import-Module (Join-Path $PSScriptRoot 'Build/DxUiRestore.psm1') -Force
-    [void](Restore-RedPrismDxUiSource -Repository $pin.repository -Commit $pin.commit -Destination $source -CloneFrom $cloneFrom)
 }
+[void](Restore-RedPrismDxUiSource -Repository $pin.repository -Commit $pin.commit -Destination $source -CloneFrom $cloneFrom)
 
 try {
     & (Join-Path $source 'Tools/validate_consumer.ps1') -DxUiRoot $source -LockFile $pinPath
 } catch {
-    # A restore that stopped part way leaves its directory, and a later restore keeps an existing one: say what to do about it.
+    # Keep recovery guidance for incomplete checkouts left by older versions of the restore.
     throw ($_.Exception.Message + " If '$source' was left by a restore that did not finish, delete that directory and run again.")
 }
 if (-not $MSBuildPath) {
@@ -97,14 +97,10 @@ $identityProperties = '<DxUiConsumerToolset>' + (& $escape $buildIdentity.Identi
     '</DxUiConsumerPreferredToolArchitecture>'
 $props = "<Project><PropertyGroup>$identityProperties<DxUiRoot>$sourceXml</DxUiRoot><DxUiConsumerOutputRoot>$outputXml</DxUiConsumerOutputRoot><DxUiConsumerLockFile>$pinXml</DxUiConsumerLockFile></PropertyGroup></Project>"
 $propsPath = Join-Path $dependencyRoot "DxUi.resolved.$Platform.props"
-if (-not (Test-Path -LiteralPath $propsPath) -or [IO.File]::ReadAllText($propsPath) -ne $props) {
-    [IO.File]::WriteAllText($propsPath, $props, [Text.UTF8Encoding]::new($false))
-}
+Write-RedPrismDxUiRestoreText -Path $propsPath -Text $props
 $identityPath = Join-Path $dependencyRoot "DxUi.identity.$Platform.json"
 $identityJson = $buildIdentity | ConvertTo-Json -Depth 5
-if (-not (Test-Path -LiteralPath $identityPath) -or [IO.File]::ReadAllText($identityPath) -ne $identityJson) {
-    [IO.File]::WriteAllText($identityPath, $identityJson, [Text.UTF8Encoding]::new($false))
-}
+Write-RedPrismDxUiRestoreText -Path $identityPath -Text $identityJson
 
 if ($CheckUpdates) {
     Import-Module (Join-Path $source 'Tools/ConsumerUpdate.psm1') -Force

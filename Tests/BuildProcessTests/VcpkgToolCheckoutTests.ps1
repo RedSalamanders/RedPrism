@@ -73,6 +73,16 @@ try {
     Initialize-VcpkgToolCheckout -ToolIdentityPath $identity -ToolRoot $fresh
     Assert-Complete $fresh 'vcpkg-tool-checkout.rerun-keeps-it'
 
+    $retry = Join-Path $fixture 'retry/vcpkg-tool'
+    $missing = Join-Path $fixture 'missing.json'
+    @{ repository = $script:url; commit = '0' * 40 } | ConvertTo-Json | Set-Content -LiteralPath $missing
+    $refusal = $null
+    try { Initialize-VcpkgToolCheckout -ToolIdentityPath $missing -ToolRoot $retry } catch { $refusal = $_.Exception.Message }
+    Assert-True ($refusal -like '*Unable to fetch pinned vcpkg commit*' -and
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $retry) -Force).Count -eq 0) 'vcpkg-tool-checkout.failed-stage-is-discarded'
+    Initialize-VcpkgToolCheckout -ToolIdentityPath $identity -ToolRoot $retry
+    Assert-Complete $retry 'vcpkg-tool-checkout.retry-publishes-complete-checkout'
+
     # What a pinned DxUi installer leaves: partial, shallow at the pin, detached.
     $partial = Join-Path $fixture 'partial\vcpkg-tool'
     Invoke-FixtureGit clone -q -c core.longpaths=true --filter=blob:none $script:url $partial
